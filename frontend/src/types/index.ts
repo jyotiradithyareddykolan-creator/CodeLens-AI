@@ -182,3 +182,67 @@ export interface ChunkInfo {
   commit_sha: string;
   content: string;
 }
+
+// ---------------------------------------------------------------- AI Codebase Chat
+
+/** A citation resolved by the backend from a retrieved, persisted code chunk. */
+export interface Citation {
+  source_id: string;
+  chunk_id: string;
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  chunk_start_line: number;
+  chunk_end_line: number;
+  symbol?: string | null;
+  symbol_type?: string | null;
+  commit_sha?: string | null;
+  snippet: string;
+  note?: string;
+}
+
+export type EvidenceLevel = 'sufficient' | 'partial' | 'insufficient';
+
+export interface ChatMessage {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  citations: Citation[];
+  commit_sha?: string | null;
+  evidence?: EvidenceLevel | null;
+  relevant_files: string[];
+  relationships?: string | null;
+  retrieval?: Record<string, any> | null;
+  created_at: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  repository_id: string;
+  title: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  repository_full_name: string;
+  messages: ChatMessage[];
+}
+
+export interface ChatTurn {
+  conversation: ConversationSummary;
+  user_message: ChatMessage;
+  assistant_message: ChatMessage;
+}
+
+export interface SourceFile {
+  file_id: string;
+  file_path: string;
+  language: string;
+  commit_sha?: string | null;
+  line_count: number;
+  content: string;
+  chunks: { chunk_id: string; start_line: number; end_line: number; symbol?: string | null; chunk_type: string }[];
+}

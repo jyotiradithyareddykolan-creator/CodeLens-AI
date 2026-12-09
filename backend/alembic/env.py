@@ -27,6 +27,19 @@ config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
 target_metadata = Base.metadata
 
+# PostgreSQL-only objects managed by hand-written migrations and intentionally not
+# mapped on the models (the generated full-text column of revision 005).
+UNMAPPED_COLUMNS = {("code_chunks", "search_vector")}
+UNMAPPED_INDEXES = {"ix_code_chunks_search_vector"}
+
+
+def include_object(obj, name, type_, reflected, compare_to):
+    if type_ == "column" and (getattr(obj.table, "name", None), name) in UNMAPPED_COLUMNS:
+        return False
+    if type_ == "index" and name in UNMAPPED_INDEXES:
+        return False
+    return True
+
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
@@ -34,6 +47,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -58,7 +72,7 @@ def run_migrations_online() -> None:
             connection.commit()
 
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata, include_object=include_object
         )
 
         with context.begin_transaction():

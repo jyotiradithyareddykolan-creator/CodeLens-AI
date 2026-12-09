@@ -389,12 +389,31 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+def escape_like(value: str) -> str:
+    """Escape LIKE wildcards; use with ``escape="\\\\"``."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def chunk_filter_clauses(path_prefix: Optional[str] = None,
+                         symbol_types: Optional[Sequence[str]] = None) -> list:
+    """Optional retrieval filters on (CodeChunk JOIN IndexedFile)."""
+    clauses = []
+    if path_prefix:
+        clauses.append(IndexedFile.file_path.like(f"{escape_like(path_prefix)}%", escape="\\"))
+    if symbol_types:
+        clauses.append(CodeChunk.symbol_type.in_(list(symbol_types)))
+    return clauses
+
+
 async def search_similar_chunks(session: AsyncSession, repository_id: uuid.UUID,
-                                query_vector: Sequence[float], limit: int = 10) -> List[SearchHit]:
+                                query_vector: Sequence[float], limit: int = 10, *,
+                                path_prefix: Optional[str] = None,
+                                symbol_types: Optional[Sequence[str]] = None) -> List[SearchHit]:
     """Nearest chunks by cosine similarity, restricted to one repository.
 
     PostgreSQL uses pgvector's ``<=>`` operator (HNSW index); other dialects compute
-    cosine similarity in Python (for tests and small local databases).
+    cosine similarity in Python (for tests and small local databases). Optional
+    filters restrict results to a path prefix and/or chunk types.
     """
     from app.models.indexing import EMBEDDING_DIMENSIONS
 
@@ -403,6 +422,7 @@ async def search_similar_chunks(session: AsyncSession, repository_id: uuid.UUID,
     limit = max(1, min(limit, 100))
     join = and_(ChunkEmbedding.repository_id == CodeChunk.repository_id,
                 ChunkEmbedding.embedding_key == CodeChunk.embedding_key)
+    filters = chunk_filter_clauses(path_prefix, symbol_types)
 
     if _dialect(session) == "postgresql":
         vector_param = bindparam("query_vector", list(query_vector), type_=ChunkEmbedding.__table__.c.embedding.type)
@@ -411,7 +431,7 @@ async def search_similar_chunks(session: AsyncSession, repository_id: uuid.UUID,
             select(CodeChunk, IndexedFile.file_path, distance.label("distance"))
             .join(ChunkEmbedding, join)
             .join(IndexedFile, IndexedFile.id == CodeChunk.file_id)
-            .where(CodeChunk.repository_id == repository_id)
+            .where(CodeChunk.repository_id == repository_id, *filters)
             .order_by(distance)
             .limit(limit)
         )).all()
@@ -421,7 +441,7 @@ async def search_similar_chunks(session: AsyncSession, repository_id: uuid.UUID,
         select(CodeChunk, IndexedFile.file_path, ChunkEmbedding.embedding)
         .join(ChunkEmbedding, join)
         .join(IndexedFile, IndexedFile.id == CodeChunk.file_id)
-        .where(CodeChunk.repository_id == repository_id)
+        .where(CodeChunk.repository_id == repository_id, *filters)
     )).all()
     hits = [SearchHit(chunk=c, file_path=p, score=_cosine(query_vector, v)) for c, p, v in rows]
     hits.sort(key=lambda h: h.score, reverse=True)

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { RepositoriesPage } from './RepositoriesPage';
 import { Repository } from '../types';
 import { makeJob, makeStatus } from '../components/indexing/IndexStatusBadge.test';
@@ -42,7 +43,9 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <RepositoriesPage />
+      <MemoryRouter>
+        <RepositoriesPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

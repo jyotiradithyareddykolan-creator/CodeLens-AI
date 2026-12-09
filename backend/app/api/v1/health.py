@@ -39,12 +39,12 @@ async def health_check():
 READY_CHECK_TIMEOUT_SECONDS = 3.0
 WORKER_PING_TIMEOUT_SECONDS = 1.0
 
-# Capabilities as implemented today (static facts, not health). Shown so the dashboard
-# never implies that keyword or hybrid retrieval exists before Phase 4 delivers it.
+# Capabilities as implemented today (static facts, not health).
 RETRIEVAL_FEATURES = {
     "vector_search": "implemented",
-    "keyword_search": "planned",
-    "hybrid_search": "planned",
+    "keyword_search": "implemented",
+    "hybrid_search": "implemented",
+    "codebase_chat": "implemented",
 }
 
 

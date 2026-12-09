@@ -49,9 +49,10 @@ async def test_readiness_reports_each_dependency(client: AsyncClient, redis_up):
     assert isinstance(db["latency_ms"], float)
     assert data["services"]["redis"]["status"] == "ok"
     assert "workers" not in data["services"]  # only with details=true
-    # Capabilities are reported honestly: hybrid retrieval is not implemented yet.
+    # Capabilities are reported as implemented in Phase 4.
     assert data["features"]["retrieval"] == {
-        "vector_search": "implemented", "keyword_search": "planned", "hybrid_search": "planned",
+        "vector_search": "implemented", "keyword_search": "implemented", "hybrid_search": "implemented",
+        "codebase_chat": "implemented",
     }
 
 

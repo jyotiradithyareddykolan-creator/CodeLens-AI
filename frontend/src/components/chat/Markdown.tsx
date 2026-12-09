@@ -1,0 +1,135 @@
+import React from 'react';
+import { CodeBlock } from './CodeBlock';
+
+/**
+ * Minimal, safe Markdown renderer for assistant answers. Produces React elements only
+ * (no dangerouslySetInnerHTML). Supports headings, paragraphs, bullet/numbered lists,
+ * fenced code blocks, inline code, bold, italics, https links, and citation markers
+ * ``[S1]`` / ``[S1, S2]``, which become clickable chips.
+ */
+
+export interface CitationMarkerProps {
+  sourceId: string;
+}
+
+interface Props {
+  text: string;
+  renderCitation?: (sourceId: string, key: string) => React.ReactNode;
+}
+
+type Block =
+  | { type: 'code'; lang: string; code: string }
+  | { type: 'heading'; level: number; text: string }
+  | { type: 'list'; ordered: boolean; items: string[] }
+  | { type: 'paragraph'; text: string };
+
+export function parseBlocks(text: string): Block[] {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const blocks: Block[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^\s*```\s*([\w+#.-]*)\s*$/);
+    if (fence) {
+      const code: string[] = [];
+      i += 1;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+        code.push(lines[i]);
+        i += 1;
+      }
+      i += 1; // closing fence (or end of text)
+      blocks.push({ type: 'code', lang: fence[1], code: code.join('\n') });
+      continue;
+    }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] });
+      i += 1;
+      continue;
+    }
+    const bullet = /^\s*[-*]\s+/;
+    const numbered = /^\s*\d+[.)]\s+/;
+    if (bullet.test(line) || numbered.test(line)) {
+      const ordered = numbered.test(line);
+      const marker = ordered ? numbered : bullet;
+      const items: string[] = [];
+      while (i < lines.length && (marker.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))) {
+        if (marker.test(lines[i])) items.push(lines[i].replace(marker, ''));
+        else items[items.length - 1] += ' ' + lines[i].trim();
+        i += 1;
+      }
+      blocks.push({ type: 'list', ordered, items });
+      continue;
+    }
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+    const para: string[] = [];
+    while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i])
+      && !bullet.test(lines[i]) && !numbered.test(lines[i])) {
+      para.push(lines[i]);
+      i += 1;
+    }
+    blocks.push({ type: 'paragraph', text: para.join('\n') });
+  }
+  return blocks;
+}
+
+const INLINE = /(`[^`\n]+`)|(\[S\d{1,3}(?:\s*,\s*S\d{1,3})*\])|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(\*[^*\n]+\*)/g;
+
+export function renderInline(text: string, renderCitation?: Props['renderCitation'], keyPrefix = 'i'): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let n = 0;
+  for (const match of text.matchAll(INLINE)) {
+    const start = match.index ?? 0;
+    if (start > last) out.push(text.slice(last, start));
+    const token = match[0];
+    const key = `${keyPrefix}-${n++}`;
+    if (match[1]) {
+      out.push(<code key={key} className="px-1 py-0.5 rounded bg-slate-800 text-[0.85em] font-mono text-sky-200">{token.slice(1, -1)}</code>);
+    } else if (match[2]) {
+      const ids = token.slice(1, -1).split(',').map((s) => s.trim());
+      out.push(
+        <span key={key} className="inline-flex gap-0.5 align-baseline">
+          {ids.map((id) => (renderCitation ? renderCitation(id, `${key}-${id}`) : <span key={id}>[{id}]</span>))}
+        </span>,
+      );
+    } else if (match[3]) {
+      out.push(<strong key={key} className="font-semibold text-slate-100">{renderInline(token.slice(2, -2), renderCitation, key)}</strong>);
+    } else if (match[4]) {
+      const m = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+      out.push(m ? <a key={key} href={m[2]} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline">{m[1]}</a> : token);
+    } else if (match[5]) {
+      out.push(<em key={key}>{token.slice(1, -1)}</em>);
+    }
+    last = start + token.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+export const Markdown: React.FC<Props> = ({ text, renderCitation }) => (
+  <div className="space-y-2 text-[13px] leading-relaxed text-slate-200 break-words">
+    {parseBlocks(text).map((block, i) => {
+      const key = `b${i}`;
+      switch (block.type) {
+        case 'code':
+          return <CodeBlock key={key} code={block.code} language={block.lang} />;
+        case 'heading': {
+          const cls = block.level <= 2 ? 'text-sm font-semibold text-white mt-2' : 'text-[13px] font-semibold text-slate-100 mt-1';
+          return <p key={key} className={cls} role="heading" aria-level={block.level + 2}>{renderInline(block.text, renderCitation, key)}</p>;
+        }
+        case 'list': {
+          const items = block.items.map((item, j) => <li key={j}>{renderInline(item, renderCitation, `${key}-${j}`)}</li>);
+          return block.ordered
+            ? <ol key={key} className="list-decimal pl-5 space-y-1">{items}</ol>
+            : <ul key={key} className="list-disc pl-5 space-y-1">{items}</ul>;
+        }
+        default:
+          return <p key={key} className="whitespace-pre-wrap">{renderInline(block.text, renderCitation, key)}</p>;
+      }
+    })}
+  </div>
+);

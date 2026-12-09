@@ -150,3 +150,31 @@ def scan_text(text: str) -> List[SecretFinding]:
 def first_finding(text: str) -> Optional[SecretFinding]:
     findings = scan_text(text)
     return findings[0] if findings else None
+
+
+REDACTED = "[REDACTED]"
+
+
+def redact_secrets(text: str) -> str:
+    """Replace likely secret values in ``text`` (e.g. a generated answer) with [REDACTED].
+
+    Token-format rules replace the whole match; generic assignments replace only the
+    quoted value, and only when it looks like a real secret (not a placeholder).
+    """
+    if not text:
+        return text
+    for rule_id, pattern in TOKEN_RULES:
+        if rule_id == "database_url_credentials":
+            def _db(match):
+                if _is_default_db_credential(match.group(1), match.group(2)):
+                    return match.group(0)
+                return match.group(0).replace(match.group(2), REDACTED, 1)
+            text = pattern.sub(_db, text)
+        else:
+            text = pattern.sub(REDACTED, text)
+
+    def _generic(match):
+        value = match.group(3)
+        return match.group(0).replace(value, REDACTED, 1) if _looks_like_secret_value(value) else match.group(0)
+
+    return GENERIC_ASSIGNMENT.sub(_generic, text)
