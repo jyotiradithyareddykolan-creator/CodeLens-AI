@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     RAG_MAX_QUESTION_CHARS: int = 2000
     # Questions per user per minute (AI chat calls Gemini twice per question).
     CHAT_RATE_LIMIT_PER_MINUTE: int = 10
+    # Gemini-backed code searches (vector / hybrid) per user per minute. Keyword search
+    # never calls Gemini and is not limited.
+    SEARCH_RATE_LIMIT_PER_MINUTE: int = 10
 
     @field_validator("GEMINI_LLM_MODEL", mode="before")
     @classmethod

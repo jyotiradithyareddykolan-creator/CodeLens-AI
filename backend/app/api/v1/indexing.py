@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.auth import require_current_user
 from app.api.v1.repositories import get_owned_repository
 from app.core.config import settings
+from app.core.rate_limit import search_rate_limiter
 from app.database.session import get_async_db
 from app.indexing import jobs as job_service
 from app.indexing.embeddings import EmbeddingError, GeminiEmbedder
@@ -294,6 +295,12 @@ async def search_code(
     vector = None
     vector_status = "skipped"
     if mode in ("vector", "hybrid") and settings.GEMINI_API_KEY:
+        # Only searches that call Gemini (query embedding) count against the limit.
+        allowed = await search_rate_limiter.hit(str(current_user.id))
+        if not allowed.allowed:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail="Too many searches. Please wait a moment before searching again.",
+                                headers={"Retry-After": str(allowed.retry_after)})
         try:
             vector = await GeminiEmbedder().embed_query(q)
             vector_status = "ok"

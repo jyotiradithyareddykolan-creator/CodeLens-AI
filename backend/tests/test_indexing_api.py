@@ -316,3 +316,142 @@ async def test_job_history_is_paginated_newest_first_and_scoped(client: AsyncCli
     assert (await client.get(f"/api/repositories/{other_repo.id}/index/jobs", headers=headers)).status_code == 404
     assert (await client.get(f"/api/repositories/{repo.id}/index/jobs/{jobs[0].id}", headers=other_headers)).status_code == 404
     assert (await client.get(f"/api/repositories/{repo.id}/index/jobs/{jobs[0].id}")).status_code == 401
+
+
+# ---------------------------------------------------------------------- search rate limiting
+
+@pytest.fixture
+def search_limit(monkeypatch):
+    """Gemini-backed search with a fake embedder and a small per-user limit."""
+    from app.api.v1 import indexing as indexing_api
+    from app.core.rate_limit import search_rate_limiter
+
+    calls = []
+
+    class FakeEmbedder:
+        async def embed_query(self, query):
+            calls.append(query)
+            v = [0.0] * EMBEDDING_DIMENSIONS
+            v[0] = 1.0
+            return v
+
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(indexing_api, "GeminiEmbedder", FakeEmbedder)
+    monkeypatch.setattr(search_rate_limiter, "limit", 3)
+    search_rate_limiter.reset()
+    yield calls
+    search_rate_limiter.reset()
+
+
+async def second_repo(db_session, repo, github_repo_id=101):
+    other = Repository(installation_id=repo.installation_id, github_repo_id=github_repo_id, name="r2",
+                       owner=repo.owner, full_name=f"{repo.owner}/r{github_repo_id}")
+    db_session.add(other)
+    await db_session.commit()
+    return other
+
+
+@pytest.mark.asyncio
+async def test_search_is_rate_limited_per_user(client: AsyncClient, db_session, search_limit):
+    repo, headers = await setup(db_session)
+    await index_snapshot(db_session, repo)
+    url = f"/api/repositories/{repo.id}/search"
+    for mode in ("vector", "hybrid", "vector"):
+        ok = await client.get(url, params={"q": "service", "mode": mode}, headers=headers)
+        assert ok.status_code == 200, ok.text
+    assert ok.json()["results"]  # search still returns results below the limit
+
+    limited = await client.get(url, params={"q": "service"}, headers=headers)
+    assert limited.status_code == 429
+    assert limited.json()["detail"] == "Too many searches. Please wait a moment before searching again."
+    assert 0 < int(limited.headers["Retry-After"]) <= 60
+    assert len(search_limit) == 3  # the limited request never called Gemini
+
+
+@pytest.mark.asyncio
+async def test_search_limit_cannot_be_bypassed_by_switching_repositories(client: AsyncClient, db_session,
+                                                                         search_limit):
+    repo, headers = await setup(db_session)
+    other = await second_repo(db_session, repo)
+    for target in (repo, other, repo):
+        assert (await client.get(f"/api/repositories/{target.id}/search?q=service", headers=headers)).status_code == 200
+    for target in (other, repo):
+        assert (await client.get(f"/api/v1/repositories/{target.id}/search?q=service",
+                                 headers=headers)).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_search_limits_are_independent_per_user(client: AsyncClient, db_session, search_limit):
+    repo_a, alice = await setup(db_session, 1, 10, 100)
+    repo_b, bob = await setup(db_session, 2, 20, 200)
+    for _ in range(3):
+        assert (await client.get(f"/api/repositories/{repo_a.id}/search?q=service", headers=alice)).status_code == 200
+    assert (await client.get(f"/api/repositories/{repo_a.id}/search?q=service", headers=alice)).status_code == 429
+    for _ in range(3):
+        assert (await client.get(f"/api/repositories/{repo_b.id}/search?q=service", headers=bob)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_search_limit_keeps_auth_checks_and_skips_non_gemini_requests(client: AsyncClient, db_session,
+                                                                            search_limit):
+    repo, headers = await setup(db_session, 1, 10, 100)
+    _, intruder = await setup(db_session, 2, 20, 200)
+    url = f"/api/repositories/{repo.id}/search?q=service"
+    # Unauthenticated and foreign requests are rejected as before and use no budget.
+    assert (await client.get(url)).status_code == 401
+    for _ in range(5):
+        assert (await client.get(url, headers=intruder)).status_code == 404
+    # Keyword search never calls Gemini, so it is not limited; nor are status/files/stats.
+    for _ in range(5):
+        assert (await client.get(url + "&mode=keyword", headers=headers)).status_code == 200
+    for path in ("index/status", "index/stats", "index/files", "symbols"):
+        for _ in range(4):
+            assert (await client.get(f"/api/repositories/{repo.id}/{path}", headers=headers)).status_code == 200
+    assert search_limit == []
+    for _ in range(3):
+        assert (await client.get(url, headers=headers)).status_code == 200
+    assert (await client.get(url, headers=headers)).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_search_limit_holds_under_concurrent_requests(client: AsyncClient, db_session, search_limit):
+    import asyncio
+
+    repo, headers = await setup(db_session)
+    responses = await asyncio.gather(*[
+        client.get(f"/api/repositories/{repo.id}/search?q=service", headers=headers) for _ in range(8)])
+    codes = sorted(r.status_code for r in responses)
+    assert codes == [200] * 3 + [429] * 5
+    assert len(search_limit) == 3
+
+
+@pytest.mark.asyncio
+async def test_search_rate_limiter_counts_atomically_in_redis_mode(monkeypatch):
+    """With Redis, INCR is atomic: concurrent hits never exceed the limit."""
+    import asyncio
+
+    from app.core.rate_limit import FixedWindowRateLimiter
+
+    counts = {}
+
+    class FakePipeline:
+        def __init__(self):
+            self.ops = []
+
+        def incr(self, key):
+            self.ops.append(key)
+
+        def expire(self, key, seconds):
+            pass
+
+        async def execute(self):
+            await asyncio.sleep(0)
+            key = self.ops[0]
+            counts[key] = counts.get(key, 0) + 1
+            return [counts[key], True]
+
+    limiter = FixedWindowRateLimiter("search-test", 3, 60, use_redis=True)
+    limiter._redis = type("FakeRedis", (), {"pipeline": lambda self: FakePipeline()})()
+    results = await asyncio.gather(*[limiter.hit("user-1") for _ in range(10)])
+    assert sum(r.allowed for r in results) == 3
+    assert (await limiter.hit("user-2")).allowed
