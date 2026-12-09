@@ -64,6 +64,10 @@ def insufficient_answer(repository: str) -> ValidatedAnswer:
     )
 
 
+class ConversationDeletedError(Exception):
+    """The conversation was deleted while its answer was being generated."""
+
+
 @dataclass
 class ChatTurnResult:
     user_message: Message
@@ -144,7 +148,12 @@ class ChatService:
             "latency_ms": int((time.perf_counter() - started) * 1000),
         }
 
-        conversation = (await db.execute(select(Conversation).where(Conversation.id == conversation_id))).scalar_one()
+        conversation = (await db.execute(
+            select(Conversation).where(Conversation.id == conversation_id))).scalar_one_or_none()
+        if conversation is None:
+            # Deleted (e.g. from another tab) during the model call: nothing to attach to.
+            logger.info("Conversation %s was deleted while answering; answer discarded", conversation_id)
+            raise ConversationDeletedError(str(conversation_id))
         user_message = Message(conversation_id=conversation_id, role="user", content=question,
                                created_at=asked_at, updated_at=asked_at)
         answered_at = max(datetime.now(timezone.utc), asked_at + timedelta(microseconds=1))

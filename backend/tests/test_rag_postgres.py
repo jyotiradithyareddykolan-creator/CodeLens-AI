@@ -4,6 +4,7 @@ Skipped unless CODELENS_TEST_POSTGRES_URL points at a *disposable* database (the
 schema is rebuilt with Alembic and dropped afterwards). Gemini is mocked.
 """
 
+import random
 import re
 
 import pytest
@@ -179,3 +180,51 @@ async def test_chat_workflow_on_postgres(pg_factory, client, monkeypatch):
         app.dependency_overrides[get_async_db] = previous
         app.dependency_overrides.pop(get_chat_service, None)
         chat_rate_limiter.reset()
+
+
+def _vector_literal(values) -> str:
+    return "[" + ",".join(f"{v:.6f}" for v in values) + "]"
+
+
+@pytest.mark.asyncio
+async def test_vector_search_keeps_results_when_hnsw_candidates_belong_to_other_repos(pg_factory):
+    """HNSW returns ~ef_search (40) nearest rows across *all* repositories before the
+    repository filter is applied. Without iterative index scans, a repository whose
+    chunks are not among those 40 would get no vector results at all."""
+    from app.indexing.store import search_similar_chunks
+
+    query = hash_embedding("where is the request handled")
+    async with pg_factory() as session:
+        _, crowd, _ = await make_repo(session, github_id=1, installation_id=10, repo_id=100, name="crowd")
+        _, target, _ = await make_repo(session, github_id=2, installation_id=20, repo_id=200, name="target")
+        await index_repository(session, crowd, files={
+            f"pkg/m{i}.py": f"def func_{i}(x):\n    return x + {i}\n" for i in range(80)})
+        await index_repository(session, target, files={
+            "app/one.py": "def one():\n    return 1\n", "app/two.py": "def two():\n    return 2\n"})
+        # Crowd chunks sit close to the query (distinct vectors); target chunks are unrelated.
+        rng = random.Random(7)
+        for repo, near in ((crowd, True), (target, False)):
+            ids = (await session.execute(text("SELECT id FROM chunk_embeddings WHERE repository_id = :r"),
+                                         {"r": repo.id})).scalars().all()
+            for row_id in ids:
+                if near:
+                    vec = [x + rng.gauss(0, 0.01) for x in query]
+                else:
+                    vec = [rng.gauss(0, 1) for _ in query]
+                await session.execute(text("UPDATE chunk_embeddings SET embedding = CAST(:v AS vector) WHERE id = :i"),
+                                      {"v": _vector_literal(vec), "i": row_id})
+        await session.commit()
+        crowd_rows = (await session.execute(text(
+            "SELECT count(*) FROM chunk_embeddings WHERE repository_id = :r"), {"r": crowd.id})).scalar()
+        assert crowd_rows > 40
+
+        # Force the HNSW index path, as the planner chooses on large tables.
+        await session.execute(text("SET LOCAL enable_seqscan = off"))
+        await session.execute(text("SET LOCAL enable_sort = off"))
+        await session.execute(text("SET LOCAL enable_bitmapscan = off"))
+        await session.execute(text("SET LOCAL enable_indexscan = on"))
+        hits = await search_similar_chunks(session, target.id, query, 5)
+        target_chunks = (await session.execute(text(
+            "SELECT count(*) FROM code_chunks WHERE repository_id = :r"), {"r": target.id})).scalar()
+    assert {h.file_path for h in hits} == {"app/one.py", "app/two.py"}
+    assert len(hits) == min(5, target_chunks)
