@@ -14,6 +14,7 @@ intact. Embeddings are stored separately (``chunk_embeddings``) and saved after
 every API batch, so interrupted jobs and unchanged chunks are never re-embedded.
 """
 
+import logging
 import math
 import uuid
 from dataclasses import dataclass
@@ -35,6 +36,8 @@ from app.models import (
     IndexingJob,
     Repository,
 )
+
+logger = logging.getLogger(__name__)
 
 _KEY_BATCH = 500
 
@@ -382,6 +385,38 @@ async def delete_repository_index(session: AsyncSession, repository_id: uuid.UUI
 
 # ---------------------------------------------------------------------- search
 
+# The HNSW index covers every repository. A plain HNSW scan yields only ~ef_search
+# (default 40) nearest rows *before* the repository / path / chunk-type filters are
+# applied, so a repository whose chunks are not among them would get few or no vector
+# results. pgvector >= 0.8 can keep scanning until enough filtered rows are found.
+_iterative_scan_supported: Optional[bool] = None
+
+
+def _version_tuple(version: Optional[str]) -> Tuple[int, ...]:
+    parts = []
+    for piece in (version or "").split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+async def _enable_hnsw_iterative_scan(session: AsyncSession) -> None:
+    """``SET LOCAL hnsw.iterative_scan = strict_order`` (current transaction only)."""
+    global _iterative_scan_supported
+    if _iterative_scan_supported is None:
+        version = (await session.execute(
+            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'"))).scalar()
+        _iterative_scan_supported = _version_tuple(version) >= (0, 8)
+        if not _iterative_scan_supported:
+            logger.warning("pgvector %s has no iterative index scans; filtered vector search may return "
+                           "fewer results (upgrade to pgvector >= 0.8)", version)
+    if _iterative_scan_supported:
+        # strict_order keeps results exactly ordered by distance.
+        await session.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+
+
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -425,6 +460,7 @@ async def search_similar_chunks(session: AsyncSession, repository_id: uuid.UUID,
     filters = chunk_filter_clauses(path_prefix, symbol_types)
 
     if _dialect(session) == "postgresql":
+        await _enable_hnsw_iterative_scan(session)
         vector_param = bindparam("query_vector", list(query_vector), type_=ChunkEmbedding.__table__.c.embedding.type)
         distance = ChunkEmbedding.embedding.op("<=>", return_type=Float)(vector_param)
         rows = (await session.execute(

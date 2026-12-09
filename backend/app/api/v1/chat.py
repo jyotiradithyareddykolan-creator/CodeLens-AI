@@ -19,7 +19,7 @@ from app.api.v1.repositories import get_owned_repository
 from app.core.rate_limit import chat_rate_limiter
 from app.database.session import get_async_db
 from app.models import CodeChunk, Conversation, GitHubInstallation, IndexedFile, Message, Repository, User
-from app.rag.chat import DEFAULT_TITLE, ChatService
+from app.rag.chat import DEFAULT_TITLE, ChatService, ConversationDeletedError
 from app.rag.generation import GenerationError
 from app.rag.retrieval import RetrievalFilters
 from app.schemas.chat import (
@@ -222,6 +222,9 @@ async def send_message(
         logger.warning("Chat generation failed (%s): %s", type(exc).__name__, exc)
         headers = {"Retry-After": "30"} if exc.status_code == 429 else None
         raise HTTPException(status_code=exc.status_code, detail=exc.user_message, headers=headers)
+    except ConversationDeletedError:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
     counts = await _message_counts(db, [result.conversation.id])
     return ChatTurnResponse(

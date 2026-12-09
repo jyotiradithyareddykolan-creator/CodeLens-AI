@@ -9,7 +9,7 @@ import uuid
 import httpx
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.api.v1.chat import get_chat_service
 from app.core.config import settings
@@ -203,6 +203,35 @@ async def test_generation_failures_return_safe_errors_and_persist_nothing(client
     assert response.status_code == status
     detail = response.json()["detail"]
     assert fragment in detail and API_KEY not in response.text and "Traceback" not in response.text
+    count = (await db_session.execute(select(func.count()).select_from(Message))).scalar_one()
+    assert count == 0
+
+
+@pytest.mark.asyncio
+async def test_conversation_deleted_while_answering_returns_404(client: AsyncClient, db_session):
+    _, repo, headers = await indexed_repo(db_session)
+    stub = GeminiStub(answer_citing())
+    conv = await new_conversation(client, repo, headers)
+
+    class DeletingGenerator(GeminiAnswerGenerator):
+        async def generate(self, *args, **kwargs):
+            # Another tab deletes the conversation while the model is answering.
+            await db_session.execute(delete(Conversation).where(Conversation.id == uuid.UUID(conv["id"])))
+            await db_session.commit()
+            return await super().generate(*args, **kwargs)
+
+    async def no_sleep(_):
+        return None
+
+    app.dependency_overrides[get_chat_service] = lambda: ChatService(
+        embedder_factory=FakeEmbedder,
+        generator_factory=lambda: DeletingGenerator(api_key=API_KEY, transport=stub.transport(), sleep=no_sleep),
+    )
+    response = await client.post(f"/api/v1/conversations/{conv['id']}/messages",
+                                 json={"content": "How does verify_token work?"}, headers=headers)
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == "Conversation not found"
+    assert len(stub.requests) == 1
     count = (await db_session.execute(select(func.count()).select_from(Message))).scalar_one()
     assert count == 0
 
