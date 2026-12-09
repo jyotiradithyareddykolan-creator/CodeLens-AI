@@ -495,7 +495,8 @@ def test_registered_celery_tasks():
     )
 
     assert {INDEX_REPOSITORY_TASK_NAME, INCREMENTAL_REINDEX_TASK_NAME} <= set(celery_app.tasks)
-    assert missing_application_tasks() == {ANALYZE_PULL_REQUEST_TASK_NAME}  # Phase 5
+    assert ANALYZE_PULL_REQUEST_TASK_NAME in celery_app.tasks  # Phase 5
+    assert missing_application_tasks() == frozenset()
 
 
 @pytest.mark.asyncio

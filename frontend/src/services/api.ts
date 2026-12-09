@@ -3,7 +3,19 @@ import {
   SystemHealth,
   ReadinessCheck,
   Repository,
-  PullRequest,
+  AnalysisHistory,
+  AnalysisReport,
+  AnalysisRequestResult,
+  AnalysisStatus,
+  AnalysisSummary,
+  FileHunks,
+  Finding,
+  FindingCategory,
+  FindingKind,
+  FindingSeverity,
+  PullRequestDetail,
+  PullRequestList,
+  SyncResult,
   CurrentUserResponse,
   InstallationList,
   InstallationRepository,
@@ -211,11 +223,52 @@ export const chatApi = {
   },
 };
 
+export interface FindingFilters {
+  category?: FindingCategory;
+  severity?: FindingSeverity;
+  kind?: FindingKind;
+}
+
+/** Phase 5 PR analysis. Every call is read-only towards GitHub. */
 export const pullRequestApi = {
-  getPullRequests: async (repoId?: string): Promise<PullRequest[]> => {
-    const res = await api.get<PullRequest[]>('/api/pull-requests', {
-      params: repoId ? { repository_id: repoId } : {},
+  list: async (repoId: string, state = 'open', skip = 0, limit = 50): Promise<PullRequestList> => {
+    const res = await api.get<PullRequestList>(`/api/repositories/${repoId}/pull-requests`, {
+      params: { state, skip, limit },
     });
+    return res.data;
+  },
+  sync: async (repoId: string): Promise<SyncResult> => {
+    const res = await api.post<SyncResult>(`/api/repositories/${repoId}/pull-requests/sync`, undefined, { timeout: 60_000 });
+    return res.data;
+  },
+  get: async (prId: string): Promise<PullRequestDetail> => {
+    const res = await api.get<PullRequestDetail>(`/api/pull-requests/${prId}`);
+    return res.data;
+  },
+  analyze: async (prId: string, force = false): Promise<AnalysisRequestResult> => {
+    const res = await api.post<AnalysisRequestResult>(`/api/pull-requests/${prId}/analyses`, { force });
+    return res.data;
+  },
+  report: async (analysisId: string): Promise<AnalysisReport> => {
+    const res = await api.get<AnalysisReport>(`/api/pr-analyses/${analysisId}`);
+    return res.data;
+  },
+  findings: async (analysisId: string, filters: FindingFilters = {}): Promise<Finding[]> => {
+    const params = Object.fromEntries(Object.entries(filters).filter(([, v]) => Boolean(v)));
+    const res = await api.get<Finding[]>(`/api/pr-analyses/${analysisId}/findings`, { params });
+    return res.data;
+  },
+  hunks: async (analysisId: string, path: string): Promise<FileHunks> => {
+    const res = await api.get<FileHunks>(`/api/pr-analyses/${analysisId}/files/hunks`, { params: { path } });
+    return res.data;
+  },
+  cancel: async (analysisId: string): Promise<AnalysisSummary> => {
+    const res = await api.post<AnalysisSummary>(`/api/pr-analyses/${analysisId}/cancel`);
+    return res.data;
+  },
+  history: async (params: { repository_id?: string; status?: AnalysisStatus; skip?: number; limit?: number } = {}): Promise<AnalysisHistory> => {
+    const query = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
+    const res = await api.get<AnalysisHistory>('/api/pr-analyses', { params: query });
     return res.data;
   },
 };

@@ -135,6 +135,29 @@ class Settings(BaseSettings):
     # never calls Gemini and is not limited.
     SEARCH_RATE_LIMIT_PER_MINUTE: int = 10
 
+    # Pull Request Analyzer (Phase 5)
+    # Analyse PRs automatically on opened / synchronize / reopened / ready_for_review webhooks.
+    PR_ANALYSIS_AUTO: bool = True
+    PR_ANALYSIS_ANALYZE_DRAFTS: bool = False  # draft PRs are analysed only on request
+    # Celery queue for analysis tasks. "celery" is the default queue every worker
+    # consumes; use a dedicated name (e.g. "pr_analysis") with a worker started with -Q.
+    PR_ANALYSIS_QUEUE: str = "celery"
+    PR_ANALYSIS_MAX_ATTEMPTS: int = 4  # transient GitHub failures are retried
+    PR_ANALYSIS_STALE_MINUTES: int = 20  # running analysis without heartbeat is recovered
+    # Delay before analysing a pushed commit, so quick successive pushes collapse.
+    PR_ANALYSIS_SYNC_DELAY_SECONDS: int = 30
+    PR_ANALYSIS_RATE_LIMIT_PER_MINUTE: int = 5  # manual analysis requests per user
+    PR_ANALYSIS_REPO_HOURLY_LIMIT: int = 30  # analyses started per repository per hour
+    PR_SYNC_RATE_LIMIT_PER_MINUTE: int = 6  # "Sync PRs" requests per user
+    PR_ANALYSIS_MAX_FILES: int = 300  # changed files analysed per PR
+    PR_ANALYSIS_MAX_PATCH_LINES: int = 3000  # diff lines analysed per file
+    PR_ANALYSIS_MAX_FINDINGS: int = 50
+    PR_ANALYSIS_MAX_FINDINGS_PER_FILE: int = 10
+    # AI reviewers (Gemini). Without GEMINI_API_KEY the analysis is deterministic only.
+    PR_ANALYSIS_LLM_ENABLED: bool = True
+    PR_ANALYSIS_DIFF_TOKEN_BUDGET: int = 12000  # changed code sent to each reviewer
+    PR_ANALYSIS_CONTEXT_TOKEN_BUDGET: int = 3000  # repository context per reviewer
+
     @field_validator("GEMINI_LLM_MODEL", mode="before")
     @classmethod
     def default_llm_model(cls, v):

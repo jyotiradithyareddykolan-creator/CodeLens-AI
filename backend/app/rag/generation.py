@@ -483,6 +483,30 @@ class GeminiAnswerGenerator:
 
     async def generate(self, question: str, context: AssembledContext, history: Sequence[HistoryTurn],
                        repository: str, commit_sha: Optional[str]) -> ModelAnswer:
+        payload, text, finish = await self.request_json(
+            lambda use_schema: build_request(question, context, history, repository, commit_sha, use_schema=use_schema))
+        try:
+            parsed = parse_model_json(text)
+        except GenerationResponseError:
+            if finish == "MAX_TOKENS":
+                raise GenerationResponseError(
+                    "Answer exceeded the output limit",
+                    user_message="The answer was too long and got cut off. Try a narrower question.",
+                ) from None
+            raise
+        parsed.model = str(payload.get("modelVersion") or self.model)
+        parsed.finish_reason = finish
+        usage = payload.get("usageMetadata") or {}
+        parsed.usage = {k: v for k, v in usage.items() if isinstance(v, int)} if isinstance(usage, dict) else {}
+        return parsed
+
+    async def request_json(self, build_body: Callable[[bool], Dict[str, Any]]) -> Tuple[Dict[str, Any], str, Optional[str]]:
+        """POST a generateContent request with retries and error mapping.
+
+        ``build_body(use_schema)`` builds the request; it is called again without the
+        response schema if the API rejects it. Returns ``(payload, text, finish_reason)``.
+        Shared by chat answers and the PR analysis reviewers.
+        """
         if not self.api_key:
             raise GenerationConfigurationError("GEMINI_API_KEY is not configured")
         url = f"{settings.GEMINI_API_BASE_URL}/models/{self.model}:generateContent"
@@ -492,7 +516,7 @@ class GeminiAnswerGenerator:
         timeout = httpx.Timeout(settings.GEMINI_GENERATION_TIMEOUT_SECONDS)
         async with httpx.AsyncClient(timeout=timeout, transport=self._transport) as client:
             while True:
-                body = build_request(question, context, history, repository, commit_sha, use_schema=self.use_schema)
+                body = build_body(self.use_schema)
                 try:
                     response = await client.post(url, headers=headers, json=body)
                 except httpx.TimeoutException:
@@ -514,20 +538,7 @@ class GeminiAnswerGenerator:
                     except ValueError:
                         raise GenerationResponseError("Response is not valid JSON") from None
                     text, finish = extract_text(payload)
-                    try:
-                        parsed = parse_model_json(text)
-                    except GenerationResponseError:
-                        if finish == "MAX_TOKENS":
-                            raise GenerationResponseError(
-                                "Answer exceeded the output limit",
-                                user_message="The answer was too long and got cut off. Try a narrower question.",
-                            ) from None
-                        raise
-                    parsed.model = str(payload.get("modelVersion") or self.model)
-                    parsed.finish_reason = finish
-                    usage = payload.get("usageMetadata") or {}
-                    parsed.usage = {k: v for k, v in usage.items() if isinstance(v, int)} if isinstance(usage, dict) else {}
-                    return parsed
+                    return payload, text, finish
 
                 if self.use_schema and self._schema_rejected(response):
                     logger.warning("Gemini rejected responseJsonSchema; retrying in plain JSON mode")

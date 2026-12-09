@@ -320,13 +320,15 @@ class GitHubService:
         path: str,
         item_key: Optional[str],
         description: str,
+        params: Optional[Dict[str, Any]] = None,
+        max_pages: int = MAX_PAGES,
     ) -> List[Dict[str, Any]]:
         """Collect every page of a list endpoint (``per_page=100``)."""
         items: List[Dict[str, Any]] = []
-        for page in range(1, MAX_PAGES + 1):
+        for page in range(1, min(max_pages, MAX_PAGES) + 1):
             response = await self._make_installation_request(
                 installation_id, "GET", path,
-                params={"per_page": 100, "page": page},
+                params={**(params or {}), "per_page": 100, "page": page},
                 description=description,
             )
             if response.status_code != 200:
@@ -517,6 +519,78 @@ class GitHubService:
                 response.status_code,
             )
         return response.text
+
+    # ------------------------------------------------------------ PR analysis (read-only)
+
+    async def list_pull_requests(
+        self, installation_id: int, owner: str, repo: str, state: str = "open", max_pages: int = 5
+    ) -> List[Dict[str, Any]]:
+        """Pull requests of a repository, most recently updated first (``max_pages`` x 100)."""
+        if state not in ("open", "closed", "all"):
+            raise ValueError("state must be open, closed or all")
+        return await self._paginate(
+            installation_id, f"/repos/{_segment(owner)}/{_segment(repo)}/pulls", None,
+            "List pull requests", params={"state": state, "sort": "updated", "direction": "desc"},
+            max_pages=max_pages,
+        )
+
+    async def list_pull_request_files(
+        self, installation_id: int, owner: str, repo: str, pull_number: int, max_pages: int = 30
+    ) -> List[Dict[str, Any]]:
+        """Changed files of a PR's *current* head (all pages; GitHub caps the list at 3,000).
+
+        Not pinned to a commit: callers must confirm the PR head did not move.
+        """
+        return await self._paginate(
+            installation_id,
+            f"/repos/{_segment(owner)}/{_segment(repo)}/pulls/{int(pull_number)}/files", None,
+            "List pull request files", max_pages=max_pages,
+        )
+
+    async def compare_commits(
+        self, installation_id: int, owner: str, repo: str, base_sha: str, head_sha: str
+    ) -> Dict[str, Any]:
+        """Three-dot comparison ``base...head`` pinned to two commit SHAs.
+
+        Returns ``merge_base_commit`` and up to 300 changed ``files`` (with per-file
+        ``patch``, ``status``, blob ``sha``). ``per_page=1`` keeps the commit list small;
+        GitHub returns the files on the first page.
+        """
+        if not (is_git_sha(base_sha) and is_git_sha(head_sha)):
+            raise GitHubServiceError("Invalid commit SHA")
+        response = await self._make_installation_request(
+            installation_id, "GET",
+            f"/repos/{_segment(owner)}/{_segment(repo)}/compare/{base_sha}...{head_sha}",
+            params={"per_page": 1, "page": 1},
+            description="Compare commits",
+        )
+        if response.status_code == 404:
+            raise GitHubNotFoundError("Commits not found")
+        if response.status_code != 200:
+            raise GitHubServiceError(f"Failed to compare commits: {_error_detail(response)}", response.status_code)
+        data = response.json()
+        if not isinstance(data, dict):
+            raise GitHubServiceError("GitHub returned a malformed comparison")
+        return data
+
+    async def get_file_bytes_at_commit(
+        self, installation_id: int, owner: str, repo: str, file_path: str, commit_sha: str
+    ) -> Optional[bytes]:
+        """Raw bytes of ``file_path`` at an exact commit SHA (``None`` if absent)."""
+        if not is_git_sha(commit_sha):
+            raise GitHubServiceError("Invalid commit SHA")
+        response = await self._make_installation_request(
+            installation_id, "GET",
+            f"/repos/{_segment(owner)}/{_segment(repo)}/contents/{quote(file_path, safe='/')}",
+            params={"ref": commit_sha},
+            headers={"Accept": "application/vnd.github.raw+json"},
+            description="Get file at commit",
+        )
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise GitHubServiceError(f"Failed to fetch file: {_error_detail(response)}", response.status_code)
+        return response.content
 
     async def get_file_content(
         self, installation_id: int, owner: str, repo: str, file_path: str, ref: str

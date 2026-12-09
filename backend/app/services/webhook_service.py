@@ -1,6 +1,7 @@
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -12,9 +13,18 @@ from app.models import (
     WebhookEvent,
 )
 from app.indexing.store import delete_repository_index
+from app.pr_analysis.lifecycle import (
+    AUTO_ACTIONS,
+    cancel_active,
+    dispatch_analysis,
+    mark_dispatched,
+    repository_budget_left,
+    request_analysis,
+    supersede_outdated,
+    upsert_pull_request,
+)
 from app.services.installation_service import upsert_installation_from_webhook
 from app.workers.celery_app import (
-    ANALYZE_PULL_REQUEST_TASK_NAME,
     INCREMENTAL_REINDEX_TASK_NAME,
     dispatch_registered_task,
 )
@@ -32,18 +42,20 @@ class WebhookService:
     ) -> Dict[str, Any]:
         """
         Processes an incoming GitHub webhook event with strict delivery idempotency.
+
+        The delivery row is inserted first: the unique ``delivery_id`` makes concurrent
+        duplicate deliveries fail atomically instead of being processed twice. Work
+        that must only happen after the data is committed (sending Celery tasks) is
+        collected by the handlers and run after ``commit``.
         """
+        duplicate = {"status": "ignored", "reason": "duplicate", "delivery_id": delivery_id}
         # 1. Idempotency Check: check if delivery_id was already received
         existing = await db.execute(
             select(WebhookEvent).where(WebhookEvent.delivery_id == delivery_id)
         )
         if existing.scalar_one_or_none():
-            logger.info(f"Duplicate webhook delivery ignored: {delivery_id}")
-            return {
-                "status": "ignored",
-                "reason": "duplicate",
-                "delivery_id": delivery_id,
-            }
+            logger.info("Duplicate webhook delivery ignored: %s", delivery_id)
+            return duplicate
 
         # 2. Record WebhookEvent in database
         webhook_record = WebhookEvent(
@@ -53,34 +65,52 @@ class WebhookService:
             status="received",
         )
         db.add(webhook_record)
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Same delivery processed concurrently by another request.
+            await db.rollback()
+            logger.info("Duplicate webhook delivery ignored (concurrent): %s", delivery_id)
+            return duplicate
 
         action = payload.get("action", "")
         result_status = "processed"
         error_msg = None
+        after_commit: List[Callable[[], Any]] = []
 
         try:
-            # 3. Route event to specific handler
-            if event_type == "installation":
-                await self._handle_installation_event(db, action, payload)
-            elif event_type == "installation_repositories":
-                await self._handle_installation_repositories_event(db, action, payload)
-            elif event_type == "pull_request":
-                await self._handle_pull_request_event(db, action, payload)
-            elif event_type == "push":
-                await self._handle_push_event(db, payload)
-            else:
-                logger.info(f"Unhandled webhook event type: {event_type}.{action}")
-                result_status = "ignored"
+            # 3. Route event to specific handler (inside a savepoint, so a failing handler
+            # leaves the delivery record intact and committed as "failed").
+            async with db.begin_nested():
+                if event_type == "installation":
+                    await self._handle_installation_event(db, action, payload)
+                elif event_type == "installation_repositories":
+                    await self._handle_installation_repositories_event(db, action, payload)
+                elif event_type == "pull_request":
+                    await self._handle_pull_request_event(db, action, payload, after_commit)
+                elif event_type == "push":
+                    await self._handle_push_event(db, payload, after_commit)
+                else:
+                    logger.info(f"Unhandled webhook event type: {event_type}.{action}")
+                    result_status = "ignored"
 
         except Exception as e:
-            logger.error(f"Error handling webhook {event_type}.{action} ({delivery_id}): {str(e)}", exc_info=True)
+            logger.error(f"Error handling webhook {event_type}.{action} ({delivery_id}): {type(e).__name__}",
+                         exc_info=True)
             result_status = "failed"
-            error_msg = str(e)
+            error_msg = str(e)[:500]
+            after_commit = []
 
         webhook_record.status = result_status
         webhook_record.error_message = error_msg
         await db.commit()
+
+        # 4. Only now that the data is committed: send tasks.
+        for action_fn in after_commit:
+            try:
+                await action_fn()
+            except Exception as exc:  # never fail the delivery after it was committed
+                logger.warning("Post-commit webhook action failed: %s", type(exc).__name__)
 
         return {
             "status": result_status,
@@ -131,16 +161,23 @@ class WebhookService:
                         logger.info(f"Disconnected removed repository {r.get('full_name')}")
 
     async def _handle_pull_request_event(
-        self, db: AsyncSession, action: str, payload: Dict[str, Any]
+        self, db: AsyncSession, action: str, payload: Dict[str, Any],
+        after_commit: List[Callable[[], Any]],
     ) -> None:
         """
-        Handles pull_request.opened, pull_request.synchronize, pull_request.reopened, pull_request.closed.
+        Handles pull_request events.
+
+        * The payload's installation must be the repository's installation.
+        * Events older than the stored PR state (GitHub ``updated_at``) are not applied.
+        * opened / synchronize / reopened / ready_for_review (and edited with a new base
+          branch) request an analysis of the PR's current base/head; older active
+          analyses are superseded. closed cancels active analyses.
         """
         pr_data = payload.get("pull_request", {})
         repo_data = payload.get("repository", {})
         repo_gh_id = repo_data.get("id")
 
-        if not repo_gh_id or not pr_data:
+        if not repo_gh_id or not isinstance(pr_data, dict) or not pr_data:
             return
 
         # Find repository in database
@@ -148,86 +185,70 @@ class WebhookService:
         result = await db.execute(stmt)
         repo = result.scalar_one_or_none()
         if not repo:
-            logger.info(f"Received PR event for unconnected repository {repo_data.get('full_name')}")
+            logger.info("Received PR event for an unconnected repository")
             return
 
-        pr_number = pr_data.get("number")
-        base_sha = pr_data.get("base", {}).get("sha", "")
-        head_sha = pr_data.get("head", {}).get("sha", "")
-        base_branch = pr_data.get("base", {}).get("ref", "")
-        head_branch = pr_data.get("head", {}).get("ref", "")
-        title = pr_data.get("title", f"PR #{pr_number}")
-        body = pr_data.get("body", "")
-        author = pr_data.get("user", {}).get("login", "unknown")
-        avatar_url = pr_data.get("user", {}).get("avatar_url")
-        html_url = pr_data.get("html_url")
+        if not await self._installation_matches(db, repo, payload):
+            logger.warning("Ignored PR event whose installation does not own repository %s", repo.id)
+            return
 
-        # Find or create PullRequest
-        pr_stmt = select(PullRequest).where(
-            PullRequest.repository_id == repo.id,
-            PullRequest.pr_number == pr_number,
-        )
-        pr_res = await db.execute(pr_stmt)
-        pr = pr_res.scalar_one_or_none()
+        pr, applied = await upsert_pull_request(db, repo, pr_data)
+        if pr is None:
+            return
+        await db.flush()
+        if not applied:
+            logger.info("Ignored out-of-order PR event for PR #%s (%s)", pr.pr_number, action)
+            return
 
-        if not pr:
-            pr = PullRequest(
-                repository_id=repo.id,
-                pr_number=pr_number,
-                title=title,
-                description=body,
-                author_username=author,
-                author_avatar_url=avatar_url,
-                state="open",
-                base_branch=base_branch,
-                head_branch=head_branch,
-                base_sha=base_sha,
-                head_sha=head_sha,
-                github_pr_url=html_url,
-            )
-            db.add(pr)
-            await db.flush()
-        else:
-            # Update existing PR state
-            pr.title = title
-            pr.description = body
-            pr.base_sha = base_sha
-            pr.head_sha = head_sha
-            pr.base_branch = base_branch
-            pr.head_branch = head_branch
-            if action == "closed":
-                pr.state = "merged" if pr_data.get("merged") else "closed"
-            else:
-                pr.state = "open"
+        if action == "closed":
+            await cancel_active(db, pr, "The pull request was closed.")
+            return
 
-        # If opened, synchronized (new commit), or reopened: enqueue PR Analysis
-        if action in ["opened", "synchronize", "reopened"]:
-            analysis = PRAnalysis(
-                pull_request_id=pr.id,
-                head_sha=head_sha,
-                base_sha=base_sha,
-                status="pending",
-            )
-            db.add(analysis)
-            await db.flush()
+        base_changed = action == "edited" and isinstance((payload.get("changes") or {}).get("base"), dict)
+        if action not in AUTO_ACTIONS and not base_changed:
+            return
 
-            # Enqueue Celery PR analysis task
-            if settings.ENVIRONMENT != "testing":
-                try:
-                    dispatched = dispatch_registered_task(
-                        ANALYZE_PULL_REQUEST_TASK_NAME, str(analysis.id)
-                    )
-                    if dispatched:
-                        logger.info(f"Enqueued PR analysis for PR #{pr_number} (Analysis {analysis.id})")
-                    else:
-                        logger.error(
-                            "PR analysis task is not registered; analysis remains pending: %s",
-                            ANALYZE_PULL_REQUEST_TASK_NAME,
-                        )
-                except Exception as e:
-                    logger.warning(f"Failed to enqueue Celery task (Redis may be offline): {e}")
+        await supersede_outdated(db, pr)
+        if not settings.PR_ANALYSIS_AUTO or pr.state != "open":
+            return
+        if pr.is_draft and not settings.PR_ANALYSIS_ANALYZE_DRAFTS:
+            return
+        if not await repository_budget_left(db, repo.id):
+            logger.warning("Hourly PR analysis limit reached for repository %s; PR #%s not analysed",
+                           repo.id, pr.pr_number)
+            return
 
-    async def _handle_push_event(self, db: AsyncSession, payload: Dict[str, Any]) -> None:
+        analysis, created = await request_analysis(db, pr, trigger="webhook")
+        if created:
+            countdown = settings.PR_ANALYSIS_SYNC_DELAY_SECONDS if action == "synchronize" else 0
+            analysis_id = analysis.id
+
+            async def send() -> None:
+                if self._dispatch(analysis_id, countdown):
+                    logger.info("Enqueued PR analysis for PR #%s (analysis %s)", pr.pr_number, analysis_id)
+                    await mark_dispatched(db, [analysis_id])
+
+            after_commit.append(send)
+
+    @staticmethod
+    def _dispatch(analysis_id: Any, countdown: int = 0) -> bool:
+        if settings.ENVIRONMENT == "testing":
+            return False
+        return dispatch_analysis(analysis_id, countdown)
+
+    @staticmethod
+    async def _installation_matches(db: AsyncSession, repo: Repository, payload: Dict[str, Any]) -> bool:
+        payload_installation = (payload.get("installation") or {}).get("id")
+        if not isinstance(payload_installation, int):
+            return False
+        owner_installation = (await db.execute(
+            select(GitHubInstallation.installation_id).where(GitHubInstallation.id == repo.installation_id)
+        )).scalar_one_or_none()
+        return owner_installation == payload_installation
+
+    async def _handle_push_event(
+        self, db: AsyncSession, payload: Dict[str, Any], after_commit: Optional[List[Callable[[], Any]]] = None,
+    ) -> None:
         """Handles push webhook event to trigger incremental indexing."""
         repo_data = payload.get("repository", {})
         repo_gh_id = repo_data.get("id")
@@ -247,19 +268,26 @@ class WebhookService:
         if branch_name == repo.default_branch:
             head_commit = payload.get("after")
             if settings.ENVIRONMENT != "testing":
-                try:
-                    dispatched = dispatch_registered_task(
-                        INCREMENTAL_REINDEX_TASK_NAME, str(repo.id), head_commit
-                    )
-                    if dispatched:
-                        logger.info(f"Enqueued incremental reindex for {repo.full_name} at {head_commit}")
-                    else:
-                        logger.error(
-                            "Incremental indexing task is not registered; push was recorded without dispatch: %s",
-                            INCREMENTAL_REINDEX_TASK_NAME,
-                        )
-                except Exception as e:
-                    logger.warning(f"Failed to enqueue Celery push task: {e}")
+                async def send() -> None:
+                    self._send_push(repo.id, repo.full_name, head_commit)
 
+                if after_commit is not None:
+                    after_commit.append(send)
+                else:
+                    await send()
+
+    @staticmethod
+    def _send_push(repo_id: Any, full_name: str, head_commit: Any) -> None:
+        try:
+            dispatched = dispatch_registered_task(INCREMENTAL_REINDEX_TASK_NAME, str(repo_id), head_commit)
+            if dispatched:
+                logger.info(f"Enqueued incremental reindex for {full_name} at {head_commit}")
+            else:
+                logger.error(
+                    "Incremental indexing task is not registered; push was recorded without dispatch: %s",
+                    INCREMENTAL_REINDEX_TASK_NAME,
+                )
+        except Exception as e:
+            logger.warning(f"Failed to enqueue Celery push task: {type(e).__name__}")
 
 webhook_service = WebhookService()

@@ -56,19 +56,221 @@ export interface Repository {
   created_at: string;
 }
 
+// ---------------------------------------------------------------- Phase 5: PR analysis
+
+export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'superseded';
+export type FindingCategory = 'bug' | 'security' | 'performance' | 'breaking_change' | 'regression' | 'missing_test';
+export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type FindingKind = 'confirmed_issue' | 'potential_risk';
+export type RiskLevel = 'low' | 'medium' | 'high';
+
+export interface FindingCounts {
+  total: number;
+  confirmed: number;
+  potential: number;
+  by_severity: Partial<Record<FindingSeverity, number>>;
+  by_category: Partial<Record<FindingCategory, number>>;
+}
+
+export interface AnalysisSummary {
+  id: string;
+  status: AnalysisStatus;
+  phase: string | null;
+  progress: number;
+  trigger: string;
+  base_sha: string;
+  head_sha: string;
+  is_current: boolean;
+  risk_level: RiskLevel | null;
+  risk_score: number | null;
+  total_findings: number;
+  counts: FindingCounts | null;
+  error_message: string | null;
+  attempts: number;
+  created_at: string;
+  completed_at: string | null;
+}
+
 export interface PullRequest {
   id: string;
   repository_id: string;
+  repository_full_name: string | null;
   pr_number: number;
   title: string;
   author_username: string;
+  author_avatar_url: string | null;
   state: 'open' | 'closed' | 'merged';
+  is_draft: boolean;
   base_branch: string;
   head_branch: string;
   base_sha: string;
   head_sha: string;
+  head_repo_full_name: string | null;
+  github_pr_url: string | null;
+  additions: number | null;
+  deletions: number | null;
+  changed_files: number | null;
+  github_updated_at: string | null;
   created_at: string;
-  total_findings?: number;
+  latest_analysis: AnalysisSummary | null;
+  active_analysis: AnalysisSummary | null;
+}
+
+export interface PullRequestDetail extends PullRequest {
+  description: string | null;
+  analyses: AnalysisSummary[];
+}
+
+export interface PullRequestList {
+  items: PullRequest[];
+  total: number;
+  repository_indexed: boolean;
+  last_indexed_commit: string | null;
+}
+
+export interface SyncResult {
+  synced: number;
+  created: number;
+  updated: number;
+  superseded: number;
+}
+
+export interface ChangedSymbol {
+  name: string;
+  kind: string;
+  change: 'added' | 'modified' | 'removed';
+  side: 'head' | 'base';
+  start_line: number;
+  end_line: number;
+  signature: string | null;
+  is_public: boolean;
+}
+
+export interface AnalysisFile {
+  path: string;
+  previous_path: string | null;
+  status: string;
+  language: string | null;
+  is_test: boolean;
+  additions: number;
+  deletions: number;
+  analyzed: boolean;
+  skip_reason: string | null;
+  patch_truncated: boolean;
+  changed_symbols: ChangedSymbol[] | null;
+  hunk_count: number;
+}
+
+export interface DiffLine {
+  kind: 'add' | 'del' | 'ctx';
+  old: number | null;
+  new: number | null;
+  text: string;
+}
+
+export interface DiffHunk {
+  id: string;
+  header: string;
+  section: string;
+  lines: DiffLine[];
+}
+
+export interface FileHunks {
+  path: string;
+  status: string;
+  hunks: DiffHunk[];
+  redacted: boolean;
+}
+
+export interface Impact {
+  source_symbol: string;
+  source_file_path: string;
+  affected_symbol: string;
+  affected_file_path: string;
+  impact_type: string;
+}
+
+export interface CategoryStatus {
+  status: 'completed' | 'skipped' | 'failed' | 'not_run';
+  reason?: string;
+  [key: string]: unknown;
+}
+
+export interface RiskFactor {
+  name: string;
+  points: number;
+  detail: string;
+}
+
+export interface AnalysisStats {
+  files?: { total: number; analyzed: number; skipped: Record<string, number>; listing_source: string; truncated: boolean };
+  categories?: Record<string, CategoryStatus>;
+  risk_factors?: RiskFactor[];
+  regression_explanation?: string | null;
+  rejected_ai_findings_total?: number;
+  dropped_by_limits?: number;
+  tests?: { status?: string; reason?: string };
+  ai?: { enabled: boolean; disabled_reason: string | null; model: string | null };
+  index?: { indexed: boolean; commit: string | null; matches_merge_base: boolean };
+  duration_seconds?: number;
+}
+
+export interface AnalysisReport extends AnalysisSummary {
+  pull_request_id: string;
+  repository_id: string;
+  pr_number: number;
+  pr_title: string;
+  summary: string | null;
+  summary_source: 'llm' | 'deterministic' | null;
+  merge_base_sha: string | null;
+  index_commit_sha: string | null;
+  stats: AnalysisStats | null;
+  started_at: string | null;
+  files: AnalysisFile[];
+  impacts: Impact[];
+  current_head_sha: string;
+  superseded_by_newer_commits: boolean;
+}
+
+export interface Finding {
+  id: string;
+  category: FindingCategory;
+  severity: FindingSeverity;
+  kind: FindingKind;
+  confidence_label: 'high' | 'medium' | 'low';
+  source: string;
+  rule_id: string | null;
+  title: string;
+  description: string;
+  suggestion: string | null;
+  file_path: string;
+  side: 'head' | 'base';
+  start_line: number;
+  end_line: number;
+  commit_sha: string | null;
+  symbol: string | null;
+  hunk_id: string | null;
+  snippet: string | null;
+  evidence: string | null;
+}
+
+export interface AnalysisRequestResult {
+  analysis: AnalysisSummary;
+  created: boolean;
+  dispatched: boolean;
+}
+
+export interface HistoryItem extends AnalysisSummary {
+  pull_request_id: string;
+  repository_id: string;
+  repository_full_name: string;
+  pr_number: number;
+  pr_title: string;
+}
+
+export interface AnalysisHistory {
+  items: HistoryItem[];
+  total: number;
 }
 
 export interface CurrentUser {
