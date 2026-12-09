@@ -36,6 +36,15 @@ DIMS = 768
 WEBHOOK_SECRET = "e2e-webhook-secret"
 
 
+def assert_disposable_database(db_url: str) -> None:
+    """The e2e scripts drop every table. Refuse anything but a *_test database."""
+    from urllib.parse import urlparse as _parse
+
+    name = _parse(db_url).path.lstrip("/").split("?")[0]
+    if not name.endswith("_test"):
+        raise SystemExit(f"Refusing to run: database {name!r} is not a disposable *_test database.")
+
+
 def git_sha(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
@@ -305,6 +314,11 @@ def main() -> int:
         sys.path.insert(0, str(BACKEND))
         os.chdir(BACKEND)
 
+        from app.core.config import settings
+
+        assert_disposable_database(args.db_url)
+        if settings.DATABASE_URL != args.db_url:  # .env must not win over the e2e database
+            raise SystemExit("Refusing to run: the app resolved a different DATABASE_URL than --db-url.")
         print("[0] migrating disposable database (downgrade base -> upgrade head)")
         from alembic import command
         from alembic.config import Config

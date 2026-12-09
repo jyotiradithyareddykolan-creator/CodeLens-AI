@@ -146,6 +146,8 @@ async def test_pull_request_opened_webhook(client: AsyncClient, db_session: Asyn
             "id": 1234567,
             "full_name": "test-org/codelens-test",
         },
+        # GitHub App deliveries always identify the installation; it must own the repository.
+        "installation": {"id": 777},
     }
 
     headers = {

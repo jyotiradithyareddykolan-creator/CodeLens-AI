@@ -10,7 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Install Python requirements
+# Install Python requirements. Some package index pages (e.g. xxhash, a langgraph
+# dependency) are large; pip's 15 s default timeout fails on slow build networks.
+ENV PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt

@@ -15,6 +15,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.workers.celery_app import (
+    ANALYZE_PULL_REQUEST_TASK_NAME,
     INCREMENTAL_REINDEX_TASK_NAME,
     INDEX_REPOSITORY_TASK_NAME,
     celery_app,
@@ -121,3 +122,20 @@ def incremental_reindex(self, repository_id: str, commit_sha: Optional[str] = No
     if result["status"] == "created":
         index_repository.delay(result["job_id"])
     return result
+
+
+# ------------------------------------------------------------------ Phase 5: PR analysis
+
+@celery_app.task(bind=True, name=ANALYZE_PULL_REQUEST_TASK_NAME, acks_late=True,
+                 max_retries=settings.PR_ANALYSIS_MAX_ATTEMPTS + 1, soft_time_limit=900, time_limit=1200)
+def analyze_pull_request(self, analysis_id: str) -> dict:
+    """Analyse one pull request at the base/head commits pinned on its PRAnalysis row.
+
+    Idempotent: the analysis is claimed atomically, so duplicate messages are skipped.
+    """
+    from app.pr_analysis.runner import run_pr_analysis
+
+    outcome = asyncio.run(run_pr_analysis(analysis_id))
+    if outcome.status == "retry":
+        raise self.retry(countdown=int(outcome.retry_after or 60))
+    return {"analysis_id": analysis_id, "status": outcome.status, "message": outcome.message}

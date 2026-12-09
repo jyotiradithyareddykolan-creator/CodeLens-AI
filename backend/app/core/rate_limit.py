@@ -71,3 +71,6 @@ class FixedWindowRateLimiter:
 chat_rate_limiter = FixedWindowRateLimiter("chat", settings.CHAT_RATE_LIMIT_PER_MINUTE, 60)
 # Keyed by user id (never repository id), so switching repositories shares one budget.
 search_rate_limiter = FixedWindowRateLimiter("search", settings.SEARCH_RATE_LIMIT_PER_MINUTE, 60)
+# Manual PR analyses (each may call Gemini several times) and PR syncs (GitHub API).
+pr_analysis_rate_limiter = FixedWindowRateLimiter("pr_analysis", settings.PR_ANALYSIS_RATE_LIMIT_PER_MINUTE, 60)
+pr_sync_rate_limiter = FixedWindowRateLimiter("pr_sync", settings.PR_SYNC_RATE_LIMIT_PER_MINUTE, 60)

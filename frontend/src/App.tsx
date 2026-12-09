@@ -6,6 +6,8 @@ import { OverviewPage } from './pages/OverviewPage';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { ChatPage } from './pages/ChatPage';
 import { PullRequestsPage } from './pages/PullRequestsPage';
+import { PullRequestReportPage } from './pages/PullRequestReportPage';
+import { ReviewHistoryPage } from './pages/ReviewHistoryPage';
 import { ImpactPage } from './pages/ImpactPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AuthCallbackPage } from './pages/AuthCallbackPage';
@@ -29,8 +31,9 @@ export const App: React.FC = () => {
             <Route path="/repositories" element={<RepositoriesPage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/pull-requests" element={<PullRequestsPage />} />
+            <Route path="/pull-requests/:prId" element={<PullRequestReportPage />} />
             <Route path="/impact" element={<ImpactPage />} />
-            <Route path="/history" element={<PullRequestsPage />} />
+            <Route path="/history" element={<ReviewHistoryPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
