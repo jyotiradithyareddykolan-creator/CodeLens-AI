@@ -113,7 +113,7 @@ export function buildCards(input: {
     state: retrieval.hybrid_search === 'implemented' ? 'healthy' : 'planned',
     detail:
       retrieval.hybrid_search === 'implemented'
-        ? 'Vector + keyword retrieval available'
+        ? 'Vector + keyword + symbol search fused with RRF · powers AI Codebase Chat'
         : 'Not implemented yet. Vector search exists; keyword and hybrid retrieval arrive in Phase 4.',
   };
 

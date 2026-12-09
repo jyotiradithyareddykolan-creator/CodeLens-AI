@@ -98,8 +98,60 @@ class Settings(BaseSettings):
     GEMINI_TIMEOUT_SECONDS: float = 60.0
     GEMINI_MAX_RETRIES: int = 5
     GEMINI_MAX_RETRY_WAIT_SECONDS: float = 120.0
-    # Generation model for Phase 4 (RAG). Not used yet; chosen and verified then.
-    GEMINI_LLM_MODEL: Optional[str] = None
+    # Generation model for AI Codebase Chat (Phase 4). Verified against Google's models
+    # page (Nov 2026): gemini-3.5-flash-lite is the stable fast/low-cost model
+    # recommended for new projects; gemini-2.5-flash is deprecated (auto-routed from
+    # 2026-12-01). An empty value falls back to this default.
+    GEMINI_LLM_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_GENERATION_TIMEOUT_SECONDS: float = 60.0
+    # Interactive requests: few, short retries (rate limits / 5xx) before failing.
+    GEMINI_GENERATION_MAX_RETRIES: int = 2
+    GEMINI_GENERATION_MAX_RETRY_WAIT_SECONDS: float = 10.0
+    GEMINI_GENERATION_MAX_OUTPUT_TOKENS: int = 4096
+    # Ignored by Gemini 3.6 Flash and newer; honoured by older models.
+    GEMINI_GENERATION_TEMPERATURE: float = 0.2
+
+    # Repository-aware RAG (Phase 4)
+    RAG_VECTOR_CANDIDATES: int = 30  # nearest chunks fetched from pgvector
+    RAG_KEYWORD_CANDIDATES: int = 30  # full-text matches fetched from PostgreSQL
+    RAG_SYMBOL_CANDIDATES: int = 20  # exact symbol-name / file-path matches
+    RAG_TOP_K: int = 12  # chunks kept after fusion (before the token budget)
+    RAG_RRF_K: int = 60  # Reciprocal Rank Fusion constant
+    # Vector hits below this cosine similarity are discarded. Calibrated on a real index
+    # with gemini-embedding-2 (768 dims, Nov 2026): relevant code scored 0.64-0.74 and an
+    # unrelated question topped out at 0.60. Re-calibrate when changing the model.
+    RAG_MIN_VECTOR_SIMILARITY: float = 0.62
+    # Keyword hits scoring below this fraction of the best keyword score are discarded.
+    RAG_KEYWORD_RELATIVE_THRESHOLD: float = 0.15
+    # Estimated-token budget for retrieved code in the prompt (never exceeded).
+    RAG_CONTEXT_TOKEN_BUDGET: int = 6000
+    # Earlier conversation turns sent with a question.
+    RAG_HISTORY_MAX_MESSAGES: int = 6
+    RAG_HISTORY_TOKEN_BUDGET: int = 1500
+    RAG_MAX_QUESTION_CHARS: int = 2000
+    # Questions per user per minute (AI chat calls Gemini twice per question).
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 10
+
+    @field_validator("GEMINI_LLM_MODEL", mode="before")
+    @classmethod
+    def default_llm_model(cls, v):
+        v = (v or "").strip()
+        v = v[len("models/"):] if v.startswith("models/") else v
+        return v or "gemini-3.5-flash-lite"
+
+    @field_validator("RAG_CONTEXT_TOKEN_BUDGET")
+    @classmethod
+    def context_budget_in_range(cls, v: int) -> int:
+        if not 1000 <= v <= 200_000:
+            raise ValueError("RAG_CONTEXT_TOKEN_BUDGET must be between 1000 and 200000")
+        return v
+
+    @field_validator("RAG_TOP_K", "RAG_VECTOR_CANDIDATES", "RAG_KEYWORD_CANDIDATES", "RAG_SYMBOL_CANDIDATES")
+    @classmethod
+    def retrieval_limits_in_range(cls, v: int) -> int:
+        if not 1 <= v <= 100:
+            raise ValueError("RAG retrieval limits must be between 1 and 100")
+        return v
 
     @field_validator("GEMINI_EMBEDDING_MODEL")
     @classmethod

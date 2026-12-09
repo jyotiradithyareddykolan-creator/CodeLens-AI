@@ -42,6 +42,16 @@ describe('buildCards', () => {
     expect(byKey(buildCards({ healthError: false, readinessError: true, loading: false })).retrieval.state).toBe('planned');
   });
 
+  it('reports hybrid retrieval when the backend implements it', () => {
+    const implemented: ReadinessCheck = {
+      ...allUp,
+      features: { retrieval: { vector_search: 'implemented', keyword_search: 'implemented', hybrid_search: 'implemented' } },
+    };
+    const c = byKey(buildCards({ health, healthError: false, readiness: implemented, readinessError: false, loading: false }));
+    expect(c.retrieval.state).toBe('healthy');
+    expect(c.retrieval.detail).toMatch(/RRF/);
+  });
+
   it('a healthy API does not imply healthy dependencies', () => {
     const down: ReadinessCheck = {
       ready: false, checks: { database: false, redis: false }, features: planned,

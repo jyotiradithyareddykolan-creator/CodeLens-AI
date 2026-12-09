@@ -8,6 +8,8 @@ from app.models.base import GUID, TimestampMixin
 
 
 class Conversation(Base, TimestampMixin):
+    """A user's chat about one repository. Never visible to other users."""
+
     __tablename__ = "conversations"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -30,6 +32,7 @@ class Conversation(Base, TimestampMixin):
 
     __table_args__ = (
         Index("ix_conversations_repo_user", "repository_id", "user_id"),
+        Index("ix_conversations_user_repo_updated", "user_id", "repository_id", "updated_at"),
     )
 
 
@@ -42,11 +45,21 @@ class Message(Base, TimestampMixin):
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("conversations.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    role: Mapped[str] = mapped_column(String(50), nullable=False)  # user, assistant, system
+    role: Mapped[str] = mapped_column(String(50), nullable=False)  # user, assistant
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    
-    # Grounded citations list: [{ file_path, start_line, end_line, snippet }]
+
+    # Validated citations (assistant messages): see app.rag.generation.Citation. Every
+    # entry was resolved by the backend from a retrieved, persisted chunk.
     citations: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # How the answer was produced: query analysis, retrieval counts/scores per signal,
+    # context budget usage, model, evidence level. Never contains source code.
+    retrieval_metadata: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # Indexed commit the answer was grounded in (assistant messages).
+    commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     # Relationships
     conversation: Mapped["Conversation"] = relationship("Conversation", back_populates="messages")
+
+    __table_args__ = (
+        Index("ix_messages_conversation_created", "conversation_id", "created_at"),
+    )

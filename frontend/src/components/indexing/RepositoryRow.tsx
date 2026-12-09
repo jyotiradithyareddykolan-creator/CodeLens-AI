@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, GitBranch, Globe, Lock, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ChevronDown, ChevronRight, GitBranch, Globe, Lock, MessageSquareCode, Trash2 } from 'lucide-react';
 import { Repository } from '../../types';
 import { IndexStatusBadge } from './IndexStatusBadge';
 import { IndexingControls } from './IndexingControls';
@@ -60,6 +61,15 @@ export const RepositoryRow: React.FC<Props> = ({ repo, onDisconnect, disconnecti
         <td className="py-3 px-4">
           <div className="flex items-start justify-end gap-2">
             <IndexingControls repoId={repo.id} status={status} />
+            {chunks > 0 && (status?.is_indexed ?? repo.is_indexed) && (
+              <Link
+                to={`/chat?repo=${repo.id}`}
+                title="Ask questions about this repository"
+                className="flex items-center gap-1 px-2 py-1.5 rounded-md border border-slate-700 hover:border-blue-500/60 text-slate-300 hover:text-blue-300 text-[11px] transition"
+              >
+                <MessageSquareCode className="w-3.5 h-3.5" /> Ask
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => onDisconnect(repo)}

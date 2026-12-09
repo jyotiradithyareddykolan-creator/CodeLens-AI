@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import and_, func, select
@@ -15,6 +15,8 @@ from app.database.session import get_async_db
 from app.indexing import jobs as job_service
 from app.indexing.embeddings import EmbeddingError, GeminiEmbedder
 from app.indexing.store import search_similar_chunks
+from app.rag.query import analyze_query
+from app.rag.retrieval import HybridRetriever, RetrievalFilters
 from app.models import ChunkEmbedding, CodeChunk, CodeSymbol, Dependency, IndexedFile, IndexingJob, User
 from app.schemas.indexing import (
     ChunkResponse,
@@ -270,25 +272,57 @@ async def repository_symbols(
     ]
 
 
-@router.get("/{repo_id}/search", response_model=SearchResponse, summary="Semantic code search (vector)")
+@router.get("/{repo_id}/search", response_model=SearchResponse, summary="Code search (vector, keyword or hybrid)")
 async def search_code(
     repo_id: uuid.UUID,
     q: str = Query(..., min_length=2, max_length=1000),
     limit: int = Query(10, ge=1, le=50),
+    mode: Literal["vector", "keyword", "hybrid"] = Query("vector"),
+    path_prefix: Optional[str] = Query(None, max_length=512),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(require_current_user),
 ):
+    """``vector``: pgvector cosine similarity (needs GEMINI_API_KEY). ``keyword``:
+    PostgreSQL full-text search over identifiers and code. ``hybrid``: both plus exact
+    symbol/path matches, fused with Reciprocal Rank Fusion (vector part skipped if the
+    query cannot be embedded)."""
     repo = await get_owned_repository(db, current_user, repo_id)
-    if not settings.GEMINI_API_KEY:
+    prefix = (path_prefix or "").strip().lstrip("/") or None
+    if mode == "vector" and not settings.GEMINI_API_KEY:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Semantic search needs GEMINI_API_KEY to be configured.")
-    try:
-        vector = await GeminiEmbedder().embed_query(q)
-    except EmbeddingError as exc:
-        logger.warning("Query embedding failed: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Embedding the query failed.")
-    hits = await search_similar_chunks(db, repo.id, vector, limit)
-    return SearchResponse(query=q, results=[
-        SearchHitResponse(chunk=_chunk_response(h.chunk), file_path=h.file_path, score=round(h.score, 4))
-        for h in hits
+    vector = None
+    vector_status = "skipped"
+    if mode in ("vector", "hybrid") and settings.GEMINI_API_KEY:
+        try:
+            vector = await GeminiEmbedder().embed_query(q)
+            vector_status = "ok"
+        except EmbeddingError as exc:
+            logger.warning("Query embedding failed: %s", type(exc).__name__)
+            if mode == "vector":
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Embedding the query failed.")
+            vector_status = "unavailable"
+
+    if mode == "vector":
+        hits = await search_similar_chunks(db, repo.id, vector, limit, path_prefix=prefix)
+        return SearchResponse(query=q, mode=mode, results=[
+            SearchHitResponse(chunk=_chunk_response(h.chunk), file_path=h.file_path, score=round(h.score, 4))
+            for h in hits
+        ])
+
+    retriever = HybridRetriever(top_k=limit, keyword_candidates=max(limit, settings.RAG_KEYWORD_CANDIDATES))
+    analysis = analyze_query(q)
+    filters = RetrievalFilters(path_prefix=prefix)
+    if mode == "keyword":
+        hits = await retriever.keyword_search(db, repo.id, analysis, filters)
+        return SearchResponse(query=q, mode=mode, results=[
+            SearchHitResponse(chunk=_chunk_response(h.chunk), file_path=h.file_path,
+                              score=round(h.scores["keyword"], 4))
+            for h in hits[:limit]
+        ])
+    result = await retriever.retrieve(db, repo.id, analysis, vector, filters, vector_status=vector_status)
+    return SearchResponse(query=q, mode=mode, retrieval=result.metadata, results=[
+        SearchHitResponse(chunk=_chunk_response(h.chunk), file_path=h.file_path, score=round(h.fused_score, 5),
+                          signal_scores={k: round(v, 4) for k, v in h.scores.items()}, signal_ranks=dict(h.ranks))
+        for h in result.chunks
     ])

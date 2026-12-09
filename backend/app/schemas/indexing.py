@@ -112,9 +112,15 @@ class SymbolResponse(BaseModel):
 class SearchHitResponse(BaseModel):
     chunk: ChunkResponse
     file_path: str
+    # vector: cosine similarity; keyword: ts_rank_cd; hybrid: Reciprocal Rank Fusion score
     score: float
+    # Per-signal raw scores and ranks (hybrid mode only)
+    signal_scores: Optional[Dict[str, float]] = None
+    signal_ranks: Optional[Dict[str, int]] = None
 
 
 class SearchResponse(BaseModel):
     query: str
+    mode: str = "vector"
     results: List[SearchHitResponse]
+    retrieval: Optional[Dict[str, Any]] = None

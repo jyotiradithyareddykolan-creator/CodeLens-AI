@@ -11,6 +11,11 @@ import {
   IndexingStatus,
   IndexedFileInfo,
   ChunkInfo,
+  ChatTurn,
+  ChatMessage,
+  ConversationDetail,
+  ConversationSummary,
+  SourceFile,
 } from '../types';
 
 const TOKEN_STORAGE_KEY = 'codelens_session_token';
@@ -167,6 +172,41 @@ export const indexingApi = {
   },
   chunks: async (repoId: string, fileId: string): Promise<ChunkInfo[]> => {
     const res = await api.get<ChunkInfo[]>(`/api/repositories/${repoId}/index/files/${fileId}/chunks`);
+    return res.data;
+  },
+};
+
+export const chatApi = {
+  listConversations: async (repoId: string): Promise<ConversationSummary[]> => {
+    const res = await api.get<ConversationSummary[]>(`/api/repositories/${repoId}/conversations`);
+    return res.data;
+  },
+  createConversation: async (repoId: string, title?: string): Promise<ConversationSummary> => {
+    const res = await api.post<ConversationSummary>(`/api/repositories/${repoId}/conversations`, title ? { title } : {});
+    return res.data;
+  },
+  getConversation: async (conversationId: string): Promise<ConversationDetail> => {
+    const res = await api.get<ConversationDetail>(`/api/conversations/${conversationId}`);
+    return res.data;
+  },
+  renameConversation: async (conversationId: string, title: string): Promise<ConversationSummary> => {
+    const res = await api.patch<ConversationSummary>(`/api/conversations/${conversationId}`, { title });
+    return res.data;
+  },
+  deleteConversation: async (conversationId: string): Promise<void> => {
+    await api.delete(`/api/conversations/${conversationId}`);
+  },
+  listMessages: async (conversationId: string): Promise<ChatMessage[]> => {
+    const res = await api.get<ChatMessage[]>(`/api/conversations/${conversationId}/messages`);
+    return res.data;
+  },
+  sendMessage: async (conversationId: string, content: string): Promise<ChatTurn> => {
+    // Retrieval + generation can take a while; allow up to two minutes.
+    const res = await api.post<ChatTurn>(`/api/conversations/${conversationId}/messages`, { content }, { timeout: 120_000 });
+    return res.data;
+  },
+  getSource: async (repoId: string, path: string): Promise<SourceFile> => {
+    const res = await api.get<SourceFile>(`/api/repositories/${repoId}/index/source`, { params: { path } });
     return res.data;
   },
 };
