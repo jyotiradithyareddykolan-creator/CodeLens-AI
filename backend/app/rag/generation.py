@@ -21,6 +21,7 @@ import logging
 import random
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
 import httpx
@@ -282,6 +283,65 @@ def extract_text(body: Any) -> Tuple[str, Optional[str]]:
     return text, finish
 
 
+# ------------------------------------------------------------------ link sanitizing
+
+MAX_URL_CHARS = 2048
+# Link target may contain one level of balanced parentheses, e.g. javascript:alert(1).
+_MD_LINK = re.compile(r"(!?)\[([^\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))*)\)")
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_INLINE_CODE = re.compile(r"(`[^`\n]+`)")
+_UNSAFE_URL_CHARS = re.compile(r"[\s\x00-\x1f\x7f<>\"'\\`]")
+
+
+def is_safe_link(url: str) -> bool:
+    """Only absolute ``https://host/...`` URLs without credentials may be links."""
+    if not url or len(url) > MAX_URL_CHARS or _UNSAFE_URL_CHARS.search(url):
+        return False
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        has_credentials = parts.username is not None or parts.password is not None
+        parts.port  # raises ValueError for malformed ports
+    except ValueError:
+        return False
+    return parts.scheme.lower() == "https" and bool(host) and not has_credentials
+
+
+def _sanitize_prose(text: str) -> str:
+    def replace(match: "re.Match[str]") -> str:
+        bang, label, target = match.groups()
+        url = target.strip().split(" ", 1)[0] if target.strip() else ""
+        if not bang and is_safe_link(url):
+            return match.group(0)
+        if _SOURCE_ID.match(label.strip()):
+            return f"[{label.strip()}]"  # keep a citation marker, drop its link
+        return label
+    return _MD_LINK.sub(replace, text)
+
+
+def sanitize_links(markdown: str) -> str:
+    """Turn Markdown links/images whose target is not a safe HTTPS URL into plain text.
+
+    Model output is untrusted (retrieved repository text can steer it), so links are
+    sanitized here, before the answer is stored, as well as when rendered. Fenced code
+    blocks and inline code are left byte-for-byte unchanged: repository code that
+    merely contains a URL is never altered. Bare URLs stay plain text; only the
+    frontend decides whether a bare ``https://`` URL is shown as a link.
+    """
+    out: List[str] = []
+    in_fence = False
+    for line in markdown.split("\n"):
+        if _FENCE.match(line):
+            in_fence = not in_fence
+            out.append(line)
+        elif in_fence:
+            out.append(line)
+        else:
+            out.append("".join(piece if _INLINE_CODE.fullmatch(piece) else _sanitize_prose(piece)
+                               for piece in _INLINE_CODE.split(line)))
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------------ validation
 
 def _source_id(value: Any) -> Optional[str]:
@@ -306,7 +366,8 @@ def validate_answer(parsed: ModelAnswer, context: AssembledContext) -> Validated
     * line ranges outside the source's range are replaced by the whole source range;
     * sources cited inline but missing from ``citations`` are added (whole range);
     * file paths / ranges always come from the retrieved chunk, never from the model;
-    * secrets are redacted from the answer and relationship text.
+    * secrets are redacted from the answer and relationship text;
+    * links whose target is not a safe HTTPS URL become plain text.
     """
     sources = context.by_id()
     resolved: List[Citation] = []
@@ -354,7 +415,7 @@ def validate_answer(parsed: ModelAnswer, context: AssembledContext) -> Validated
                 invalid += 1
         return f"[{', '.join(kept)}]" if kept else ""
 
-    answer = _MARKER.sub(fix_marker, parsed.answer)
+    answer = _MARKER.sub(fix_marker, sanitize_links(parsed.answer))
     cited_ids = {c.source_id for c in resolved}
     for marker in _MARKER.finditer(answer):
         for raw in marker.group(1).split(","):
@@ -381,7 +442,7 @@ def validate_answer(parsed: ModelAnswer, context: AssembledContext) -> Validated
     return ValidatedAnswer(
         answer=redact_secrets(re.sub(r"[ \t]+\n", "\n", answer)).strip(),
         citations=resolved, relevant_files=files,
-        relationships=redact_secrets(parsed.relationships), evidence=evidence,
+        relationships=redact_secrets(sanitize_links(parsed.relationships)), evidence=evidence,
         invalid_citations=invalid, adjusted_ranges=adjusted,
     )
 

@@ -69,3 +69,5 @@ class FixedWindowRateLimiter:
 
 
 chat_rate_limiter = FixedWindowRateLimiter("chat", settings.CHAT_RATE_LIMIT_PER_MINUTE, 60)
+# Keyed by user id (never repository id), so switching repositories shares one budget.
+search_rate_limiter = FixedWindowRateLimiter("search", settings.SEARCH_RATE_LIMIT_PER_MINUTE, 60)

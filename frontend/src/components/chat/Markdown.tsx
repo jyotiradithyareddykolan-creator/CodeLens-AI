@@ -4,7 +4,8 @@ import { CodeBlock } from './CodeBlock';
 /**
  * Minimal, safe Markdown renderer for assistant answers. Produces React elements only
  * (no dangerouslySetInnerHTML). Supports headings, paragraphs, bullet/numbered lists,
- * fenced code blocks, inline code, bold, italics, https links, and citation markers
+ * fenced code blocks, inline code, bold, italics, links (HTTPS only; see safeHttpsUrl)
+ * and bare https URLs, and citation markers
  * ``[S1]`` / ``[S1, S2]``, which become clickable chips.
  */
 
@@ -76,7 +77,38 @@ export function parseBlocks(text: string): Block[] {
   return blocks;
 }
 
-const INLINE = /(`[^`\n]+`)|(\[S\d{1,3}(?:\s*,\s*S\d{1,3})*\])|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))|(\*[^*\n]+\*)/g;
+const MAX_URL_LENGTH = 2048;
+const UNSAFE_URL_CHARS = /[\s\u0000-\u001f\u007f<>"'\\`]/;
+
+/**
+ * The (trimmed) URL if ``raw`` is an absolute ``https://host`` URL without credentials,
+ * otherwise null. Everything else (http:, javascript:, data:, file:, relative or
+ * malformed URLs) must never become a clickable link.
+ */
+export function safeHttpsUrl(raw: string): string | null {
+  const value = raw.trim();
+  if (!value || value.length > MAX_URL_LENGTH || UNSAFE_URL_CHARS.test(value)) return null;
+  // Require the literal prefix: browsers also accept ``https:host`` and normalize it.
+  if (!/^https:\/\/[^/]/i.test(value)) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) return null;
+  return value; // validated above; kept as written
+}
+
+// Groups: 1 inline code, 2 citation markers, 3 bold, 4 Markdown link (any target; only
+// safe HTTPS targets are linked), 5 bare https URL, 6 italics. The link target may hold
+// one level of balanced parentheses, e.g. ``javascript:alert(1)``.
+const INLINE = /(`[^`\n]+`)|(\[S\d{1,3}(?:\s*,\s*S\d{1,3})*\])|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\([ \t]*(?:[^()\s]|\([^()\s]*\))+[ \t]*\))|(https:\/\/[^\s<>()[\]`"']+)|(\*[^*\n]+\*)/g;
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
+
+function link(key: string, href: string, label: React.ReactNode): React.ReactNode {
+  return <a key={key} href={href} target="_blank" rel="noopener noreferrer nofollow" className="text-blue-300 underline">{label}</a>;
+}
 
 export function renderInline(text: string, renderCitation?: Props['renderCitation'], keyPrefix = 'i'): React.ReactNode[] {
   const out: React.ReactNode[] = [];
@@ -99,9 +131,18 @@ export function renderInline(text: string, renderCitation?: Props['renderCitatio
     } else if (match[3]) {
       out.push(<strong key={key} className="font-semibold text-slate-100">{renderInline(token.slice(2, -2), renderCitation, key)}</strong>);
     } else if (match[4]) {
-      const m = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
-      out.push(m ? <a key={key} href={m[2]} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline">{m[1]}</a> : token);
+      const close = token.indexOf('](');
+      const label = token.slice(1, close);
+      const href = safeHttpsUrl(token.slice(close + 2, -1));
+      // Unsafe targets keep only their label, as plain text.
+      out.push(href ? link(key, href, label) : label);
     } else if (match[5]) {
+      const trailing = token.match(TRAILING_PUNCTUATION)?.[0] ?? '';
+      const url = token.slice(0, token.length - trailing.length);
+      const href = safeHttpsUrl(url);
+      out.push(href ? link(key, href, url) : url);
+      if (trailing) out.push(trailing);
+    } else if (match[6]) {
       out.push(<em key={key}>{token.slice(1, -1)}</em>);
     }
     last = start + token.length;
