@@ -1,11 +1,11 @@
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.session import Base
-from app.models.base import GUID, TimestampMixin
+from app.models.base import GUID, TimestampMixin, UTCDateTime
 
 
 class PullRequest(Base, TimestampMixin):
@@ -34,12 +34,12 @@ class PullRequest(Base, TimestampMixin):
     is_draft: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     head_repo_full_name: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     # GitHub's ``updated_at`` of the newest event applied; older events are not applied.
-    github_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    github_updated_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     additions: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     deletions: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     changed_files: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    merged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    merged_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     # The analysis shown as the current report (same base and head as the PR). No FK:
     # analyses belong to the PR and are deleted with it.
     latest_analysis_id: Mapped[Optional[uuid.UUID]] = mapped_column(GUID(), nullable=True)
@@ -70,7 +70,7 @@ class PRAnalysis(Base, TimestampMixin):
     )  # pending, running, completed, failed, cancelled, superseded
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     total_findings: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Phase 5: lifecycle (same claim / lease / heartbeat pattern as indexing jobs).
@@ -82,10 +82,10 @@ class PRAnalysis(Base, TimestampMixin):
     phase: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     progress: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     lease_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    dispatched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    dispatched_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     merge_base_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     index_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     risk_level: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)  # low, medium, high

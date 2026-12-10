@@ -8,6 +8,7 @@ import { ChatMessage, ChatTurn, Citation, ConversationDetail, ConversationSummar
 import { ConversationSidebar } from '../components/chat/ConversationSidebar';
 import { ChatMessageView } from '../components/chat/ChatMessageView';
 import { CitationViewer } from '../components/chat/CitationViewer';
+import { IndexFreshnessNotice } from '../components/indexing/IndexFreshnessNotice';
 
 export const SUGGESTED_QUESTIONS = [
   'Explain the overall architecture of this repository.',
@@ -213,6 +214,7 @@ export const ChatPage: React.FC = () => {
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-5" aria-live="polite">
+          <IndexFreshnessNotice repoId={repoId} />
           {conversationMissing && (
             <div className="p-3 rounded-lg border border-rose-500/30 bg-rose-500/10 text-xs text-rose-300">
               {apiErrorMessage(conversation.error, 'Conversation not found.')}

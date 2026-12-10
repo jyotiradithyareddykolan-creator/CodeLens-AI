@@ -1,11 +1,11 @@
 import uuid
 from datetime import datetime, timezone
 from typing import Any, List, Optional
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.session import Base
-from app.models.base import GUID, TimestampMixin
+from app.models.base import GUID, TimestampMixin, UTCDateTime
 
 
 class Repository(Base, TimestampMixin):
@@ -33,7 +33,7 @@ class Repository(Base, TimestampMixin):
     indexing_status: Mapped[str] = mapped_column(
         String(50), default="unindexed", index=True, nullable=False
     )  # unindexed, pending, indexing, indexed, failed
-    last_indexed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_indexed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     last_indexed_commit: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     total_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_chunks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -42,14 +42,14 @@ class Repository(Base, TimestampMixin):
     graph_status: Mapped[str] = mapped_column(String(20), default="none", server_default="none", nullable=False)
     graph_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     graph_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    graph_built_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    graph_built_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     graph_stats: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
     # Phase 7: ref (branch) the published snapshot was indexed from, and the desired
     # target. A newer target supersedes an in-flight job (it is never published stale).
     indexed_ref: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     target_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     target_ref: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    target_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    target_requested_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
 
     # Relationships
     installation: Mapped["GitHubInstallation"] = relationship("GitHubInstallation", back_populates="repositories")
@@ -94,7 +94,7 @@ class Commit(Base, TimestampMixin):
     message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     author_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     author_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    committed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    committed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
 
     # Relationships
     repository: Mapped["Repository"] = relationship("Repository", back_populates="commits")

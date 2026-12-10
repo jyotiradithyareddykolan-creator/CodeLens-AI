@@ -152,10 +152,6 @@ export const repositoryApi = {
     const res = await api.delete<{ status: string }>(`/api/repositories/${id}`);
     return res.data;
   },
-  getRepositoryStatus: async (id: string): Promise<any> => {
-    const res = await api.get(`/api/repositories/${id}/status`);
-    return res.data;
-  },
 };
 
 export const indexingApi = {

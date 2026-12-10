@@ -7,7 +7,7 @@ export const SettingsPage: React.FC = () => {
       <div>
         <h2 className="text-xl font-bold text-white tracking-tight">Platform Settings</h2>
         <p className="text-sm text-slate-400 mt-1">
-          Configure GitHub App authentication, credentials, and indexing parameters.
+          How CodeLens AI treats your repositories. Server credentials and limits are set by the operator in the backend environment, not here.
         </p>
       </div>
 

@@ -218,6 +218,11 @@ export interface GraphEvidenceStats {
   possible_tests_reaching?: number;
   untested_callers: number;
   truncated: boolean;
+  /** Phase 7 (absent on older reports): the indexed commit, whether the graph lagged it,
+   *  and whether indexing of a newer commit was queued or running during the analysis. */
+  index_commit?: string | null;
+  graph_behind_index?: boolean;
+  indexing_pending?: boolean;
 }
 
 export interface CategoryStatus {

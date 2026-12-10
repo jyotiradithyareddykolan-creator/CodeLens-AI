@@ -43,7 +43,7 @@ sys.path.insert(0, str(BACKEND / "scripts"))
 
 # e2e_local has no app imports at module level, so importing it does not load settings.
 from e2e_local import (  # noqa: E402
-    WEBHOOK_SECRET, assert_disposable_database, configure_environment, git_sha, write_private_key,
+    WEBHOOK_SECRET, add_redis_arguments, assert_disposable_database, configure_environment, prepare_redis, git_sha, write_private_key,
 )
 
 # Fixtures come from the test modules, which import app settings. They are loaded in
@@ -392,7 +392,7 @@ async def scenario(remote: Remote) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db-url", default="postgresql+psycopg://postgres:postgres@localhost:5432/codelens_test")
-    parser.add_argument("--redis", default="redis://localhost:6379")
+    add_redis_arguments(parser, (5, 6))
     args = parser.parse_args()
 
     assert_disposable_database(args.db_url)
@@ -404,7 +404,7 @@ def main() -> int:
     port = server.server_address[1]
 
     with tempfile.TemporaryDirectory() as tmp:
-        env = configure_environment(port, args.db_url, args.redis, write_private_key(tmp))
+        env = configure_environment(port, args.db_url, args.redis, write_private_key(tmp), args.redis_dbs)
         extra = {"PR_ANALYSIS_SYNC_DELAY_SECONDS": "0", "PR_ANALYSIS_LLM_ENABLED": "true",
                  "GEMINI_LLM_MODEL": "e2e-fake-gemini"}
         os.environ.update(extra)
@@ -429,9 +429,7 @@ def main() -> int:
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
 
-        import redis
-
-        redis.Redis.from_url(env["CELERY_BROKER_URL"]).flushdb()
+        prepare_redis(args.redis, args.redis_dbs)
         worker = subprocess.Popen(
             [sys.executable, "-m", "celery", "-A", "app.workers.celery_app", "worker", "--pool=solo",
              "--loglevel=WARNING", "--without-heartbeat", "--without-gossip", "--without-mingle"],

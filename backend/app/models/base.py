@@ -68,14 +68,29 @@ class AdaptiveVector(TypeDecorator):
         return value
 
 
+class UTCDateTime(TypeDecorator):
+    """``DateTime(timezone=True)`` that always returns timezone-aware UTC values.
+
+    PostgreSQL already does; SQLite drops the offset, and naive values would be
+    serialised without a zone and read as local time by browsers.
+    """
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,

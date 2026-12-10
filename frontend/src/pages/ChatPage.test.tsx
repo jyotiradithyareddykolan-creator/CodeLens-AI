@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   renameConversation: vi.fn(),
   deleteConversation: vi.fn(),
   sendMessage: vi.fn(),
+  indexStatus: vi.fn(),
   getSource: vi.fn(),
 }));
 
@@ -24,6 +25,7 @@ vi.mock('../services/api', () => ({
   apiErrorMessage: (e: unknown, fallback = 'Something went wrong.') => (e instanceof Error ? e.message : fallback),
   authApi: { getMe: api.getMe, getLoginUrl: vi.fn(), logout: vi.fn() },
   repositoryApi: { getRepositories: api.getRepositories },
+  indexingApi: { status: api.indexStatus },
   chatApi: {
     listConversations: api.listConversations, createConversation: api.createConversation,
     getConversation: api.getConversation, renameConversation: api.renameConversation,
@@ -98,6 +100,8 @@ beforeEach(() => {
   api.getMe.mockResolvedValue({ authenticated: true, user: { username: 'dev', is_active: true } });
   api.getRepositories.mockResolvedValue([repo, repo2, unindexed]);
   api.listConversations.mockResolvedValue([]);
+  api.indexStatus.mockResolvedValue({ repository_id: 'repo-1', is_indexed: true, last_indexed_commit: 'abcdef1234567890',
+    active_job: null, latest_job: null });
   Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(cleanup);
@@ -124,6 +128,16 @@ describe('ChatPage', () => {
     expect(Array.from(select.options).map((o) => o.text)).toEqual(['acme/svc', 'acme/web']);
     for (const q of SUGGESTED_QUESTIONS) expect(screen.getByText(q)).toBeTruthy();
     expect(await screen.findByText(/No conversations yet/)).toBeTruthy();
+  });
+
+  it('says when a newer commit is being indexed and answers use the published snapshot', async () => {
+    api.indexStatus.mockResolvedValue({ repository_id: 'repo-1', is_indexed: true,
+      last_indexed_commit: 'abcdef1234567890', target_commit_sha: '9999999999aaaa',
+      active_job: { id: 'j', status: 'running', commit_sha: '9999999999aaaa' }, latest_job: null });
+    renderPage();
+    const notice = await screen.findByTestId('index-freshness');
+    expect(notice.textContent).toMatch(/Commit 9999999999 is being indexed.*snapshot at abcdef1234/);
+    expect(api.indexStatus).toHaveBeenCalledWith('repo-1');
   });
 
   it('a suggested question creates a conversation, sends it and renders the cited answer', async () => {

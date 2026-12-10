@@ -14,7 +14,7 @@ import {
   AlertCircle,
   CheckCircle2,
 } from 'lucide-react';
-import { apiErrorMessage, githubApi, repositoryApi } from '../services/api';
+import { apiErrorMessage, githubApi, indexingApi, repositoryApi } from '../services/api';
 import { startGitHubSignIn, useAuth } from '../hooks/useAuth';
 import { Repository } from '../types';
 import { RepositoryRow } from '../components/indexing/RepositoryRow';
@@ -41,9 +41,22 @@ const ConnectRepositoryModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
     enabled: Boolean(installationId),
   });
 
+  const [indexError, setIndexError] = useState<string | null>(null);
   const connectMutation = useMutation({
     mutationFn: repositoryApi.connectRepository,
-    onSuccess: () => {
+    onSuccess: async (connected) => {
+      setIndexError(null);
+      // A newly connected repository is indexed straight away (starting is idempotent:
+      // an already running job is returned instead of a second one).
+      if (!connected.is_indexed) {
+        try {
+          await indexingApi.start(connected.id);
+        } catch (error) {
+          setIndexError(`Connected ${connected.full_name}, but indexing could not be started: `
+            + `${apiErrorMessage(error)} Use "Index" on the repository to try again.`);
+        }
+        queryClient.invalidateQueries({ queryKey: ['index-status', connected.id] });
+      }
       queryClient.invalidateQueries({ queryKey: ['repositories'] });
       queryClient.invalidateQueries({ queryKey: ['github-installation-repositories', installationId] });
     },
@@ -165,6 +178,9 @@ const ConnectRepositoryModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
               )}
             </div>
 
+            {indexError && (
+              <p role="alert" className="text-xs text-amber-300">{indexError}</p>
+            )}
             {connectMutation.isError && (
               <p className="text-amber-400 flex items-center gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5" /> {apiErrorMessage(connectMutation.error)}

@@ -16,6 +16,9 @@ const api = vi.hoisted(() => ({
   retry: vi.fn(),
   files: vi.fn(),
   chunks: vi.fn(),
+  connect: vi.fn(),
+  installations: vi.fn(),
+  installationRepos: vi.fn(),
 }));
 
 vi.mock('../services/api', () => ({
@@ -23,8 +26,8 @@ vi.mock('../services/api', () => ({
   sessionToken: { get: () => api.token, set: vi.fn(), clear: vi.fn() },
   apiErrorMessage: (e: unknown, fallback = 'Something went wrong.') => (e instanceof Error ? e.message : fallback),
   authApi: { getMe: api.getMe, getLoginUrl: vi.fn(), logout: vi.fn() },
-  repositoryApi: { getRepositories: api.getRepositories, disconnectRepository: vi.fn(), connectRepository: vi.fn() },
-  githubApi: { getInstallations: vi.fn(), getInstallationRepositories: vi.fn() },
+  repositoryApi: { getRepositories: api.getRepositories, disconnectRepository: vi.fn(), connectRepository: api.connect },
+  githubApi: { getInstallations: api.installations, getInstallationRepositories: api.installationRepos },
   indexingApi: {
     status: api.status, start: api.start, reindex: api.reindex, retry: api.retry, files: api.files,
     chunks: api.chunks, jobs: vi.fn().mockResolvedValue([]),
@@ -75,6 +78,36 @@ describe('RepositoriesPage indexing integration', () => {
     api.getRepositories.mockRejectedValue(new Error('Cannot reach the CodeLens backend.'));
     renderPage();
     expect(await screen.findByText('Cannot reach the CodeLens backend.')).toBeTruthy();
+  });
+
+  it('connecting a repository starts its first indexing run', async () => {
+    api.getRepositories.mockResolvedValue([]);
+    api.installations.mockResolvedValue({ installations: [{ id: 'inst-1', account_login: 'acme', account_type: 'Organization' }],
+      install_url: null });
+    api.installationRepos.mockResolvedValue([{ github_repo_id: 42, name: 'svc', owner: 'acme', full_name: 'acme/svc',
+      default_branch: 'main', is_private: true, connected_repository_id: null }]);
+    api.connect.mockResolvedValue(repo);
+    api.start.mockResolvedValue(makeJob({ status: 'queued' }));
+    renderPage();
+    fireEvent.click((await screen.findAllByText('Connect Repository'))[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Connect$/ }));
+    await waitFor(() => expect(api.start).toHaveBeenCalledWith('repo-1'));
+    expect(api.connect.mock.calls[0][0]).toEqual({ installation_id: 'inst-1', github_repo_id: 42 });
+  });
+
+  it('reports a connected repository whose first indexing could not start', async () => {
+    api.getRepositories.mockResolvedValue([]);
+    api.installations.mockResolvedValue({ installations: [{ id: 'inst-1', account_login: 'acme', account_type: 'User' }],
+      install_url: null });
+    api.installationRepos.mockResolvedValue([{ github_repo_id: 42, name: 'svc', owner: 'acme', full_name: 'acme/svc',
+      default_branch: 'main', is_private: true, connected_repository_id: null }]);
+    api.connect.mockResolvedValue(repo);
+    api.start.mockRejectedValue(new Error('The background worker is unavailable.'));
+    renderPage();
+    fireEvent.click((await screen.findAllByText('Connect Repository'))[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Connect$/ }));
+    expect((await screen.findByRole('alert')).textContent)
+      .toMatch(/Connected acme\/svc, but indexing could not be started: The background worker is unavailable/);
   });
 
   it('starts indexing an unindexed repository', async () => {

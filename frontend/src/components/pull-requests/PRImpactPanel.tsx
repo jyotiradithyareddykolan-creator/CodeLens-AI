@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Network } from 'lucide-react';
 import clsx from 'clsx';
-import { AnalysisStats, Impact } from '../../types';
+import { AnalysisStats, GraphEvidenceStats, Impact } from '../../types';
 import { shortSha } from './labels';
 
 interface Props {
@@ -26,6 +26,16 @@ export function dependencyLink(repositoryId: string, path: string, symbol?: stri
 }
 
 /** PR report: relationships frozen with this analysis (graph call sites, dependents, tests, importers). */
+/** Why graph evidence is not current, in words (older reports only know about stale files). */
+export function graphFreshnessNotes(graph: GraphEvidenceStats): string[] {
+  const notes: string[] = [];
+  if (graph.stale_files?.length) notes.push(`${graph.stale_files.length} changed file(s) indexed at another version`);
+  if (graph.graph_behind_index) notes.push('graph older than the indexed snapshot');
+  if (graph.confidence === 'stale' && !notes.length) notes.push('some files indexed at another version');
+  if (graph.indexing_pending) notes.push('newer indexing was pending');
+  return notes;
+}
+
 export const PRImpactPanel: React.FC<Props> = ({ repositoryId, impacts, stats }) => {
   const [filter, setFilter] = useState<'all' | 'calls' | 'tests' | 'imports'>('all');
   const graph = stats?.graph;
@@ -47,7 +57,7 @@ export const PRImpactPanel: React.FC<Props> = ({ repositoryId, impacts, stats })
         <h3 className="text-sm font-semibold text-white">Impact</h3>
         {graph?.used ? (
           <span className={clsx('text-[10px] rounded px-1.5 py-0.5', graph.confidence === 'current' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300')}>
-            dependency graph @ {shortSha(graph.commit)}{graph.confidence === 'stale' ? ' · some files indexed at another version' : ''}
+            dependency graph @ {shortSha(graph.commit)}{graphFreshnessNotes(graph).map((n) => ` · ${n}`).join('')}
           </span>
         ) : stats?.index?.indexed ? (
           <span className="text-[10px] rounded px-1.5 py-0.5 bg-slate-700/60 text-slate-300">imports only: {graph?.reason ?? 'no dependency graph'}</span>

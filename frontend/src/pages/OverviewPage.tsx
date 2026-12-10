@@ -1,32 +1,39 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { repositoryApi } from '../services/api';
+import { apiErrorMessage, pullRequestApi, repositoryApi } from '../services/api';
 import { SystemStatusPanel } from '../components/overview/SystemStatusPanel';
 import { useAuth } from '../hooks/useAuth';
 import {
   GitBranch,
   FileCode,
   GitPullRequest,
-  AlertTriangle,
+  Layers,
   ShieldCheck,
 } from 'lucide-react';
 
 export const OverviewPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
-  const { data: repositories } = useQuery({
+  const repositoriesQuery = useQuery({
     queryKey: ['repositories'],
     queryFn: repositoryApi.getRepositories,
     enabled: isAuthenticated,
   });
+  // Only the count is needed: one row is enough to read `total`.
+  const reportsQuery = useQuery({
+    queryKey: ['pr-analyses', 'count', 'completed'],
+    queryFn: () => pullRequestApi.history({ status: 'completed', limit: 1 }),
+    enabled: isAuthenticated,
+  });
+  const repositories = repositoriesQuery.data;
   const signedIn = (value: number | undefined) => (isAuthenticated && value !== undefined ? String(value) : '—');
-  const indexedFiles = repositories?.reduce((sum, r) => sum + r.total_files, 0);
+  const sum = (key: 'total_files' | 'total_chunks') => repositories?.reduce((total, r) => total + r[key], 0);
+  const loadError = repositoriesQuery.isError ? repositoriesQuery.error : reportsQuery.isError ? reportsQuery.error : null;
 
-  // Pull request analysis arrives in Phase 5; until then those tiles show "—".
   const stats = [
     { name: 'Connected Repositories', value: signedIn(repositories?.length), icon: GitBranch, color: 'text-blue-400' },
-    { name: 'Indexed Source Files', value: signedIn(indexedFiles), icon: FileCode, color: 'text-emerald-400' },
-    { name: 'Analyzed Pull Requests', value: '—', icon: GitPullRequest, color: 'text-purple-400' },
-    { name: 'Potential Issues Detected', value: '—', icon: AlertTriangle, color: 'text-amber-400' },
+    { name: 'Indexed Source Files', value: signedIn(sum('total_files')), icon: FileCode, color: 'text-emerald-400' },
+    { name: 'Indexed Code Chunks', value: signedIn(sum('total_chunks')), icon: Layers, color: 'text-amber-400' },
+    { name: 'Completed PR Reports', value: signedIn(reportsQuery.data?.total), icon: GitPullRequest, color: 'text-purple-400' },
   ];
 
   return (
@@ -44,6 +51,12 @@ export const OverviewPage: React.FC = () => {
           <span>Read-Only Engine Active</span>
         </div>
       </div>
+
+      {loadError && (
+        <p role="alert" className="text-sm text-amber-400">
+          Some figures could not be loaded: {apiErrorMessage(loadError)}
+        </p>
+      )}
 
       {/* Metrics Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
