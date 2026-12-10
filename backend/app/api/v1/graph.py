@@ -19,6 +19,7 @@ from app.database.session import get_async_db
 from app.graph import impact as impact_engine
 from app.graph import queries
 from app.graph.build import EXTRACTION_VERSION
+from app.indexing.parsing.models import SymbolKind
 from app.graph.schemas import (
     GraphStatusResponse,
     ImpactRequest,
@@ -108,11 +109,18 @@ async def graph_overview(repo_id: uuid.UUID, level: Literal["module", "file"] = 
     return await queries.overview(db, repo, level, limit)
 
 
+SEARCH_KINDS = frozenset({"file", SymbolKind.FUNCTION, SymbolKind.METHOD, SymbolKind.CLASS, SymbolKind.INTERFACE,
+                          SymbolKind.TYPE_ALIAS, SymbolKind.ENUM, SymbolKind.NAMESPACE})
+
+
 @router.get("/{repo_id}/graph/search", response_model=SearchResponse, summary="Find files and symbols")
 async def graph_search(repo_id: uuid.UUID, q: str = Query(..., min_length=1, max_length=200),
                        kind: Optional[str] = Query(None, max_length=20), offset: int = Query(0, ge=0, le=10000),
                        limit: int = Query(20, ge=1, le=100), db: AsyncSession = Depends(get_async_db),
                        current_user: User = Depends(require_current_user)):
+    if kind is not None and kind not in SEARCH_KINDS:
+        # An unknown kind used to return an empty list, hiding the client's mistake.
+        raise HTTPException(status_code=422, detail=f"Unknown kind; use one of: {', '.join(sorted(SEARCH_KINDS))}")
     repo = await _repo(db, current_user, repo_id)
     return await queries.search(db, repo, q.strip(), kind, offset, limit)
 

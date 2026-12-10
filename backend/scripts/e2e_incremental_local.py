@@ -9,7 +9,7 @@ compare API. The served repository is this project's own source.
     venv\\Scripts\\python scripts\\e2e_incremental_local.py
 
 Requirements: ``docker compose up -d db redis`` and a DISPOSABLE ``*_test`` database
-(default ``codelens_test``; it is wiped). Redis DBs 12/13 are used and only flushed when
+(default ``codelens_test``; it is wiped). Redis DBs 12/13 (or ``--redis-dbs``) are used and only flushed when
 they hold nothing but Celery keys. Nothing is sent to GitHub or Google.
 """
 
@@ -32,13 +32,9 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from e2e_local import (  # noqa: E402
-    BACKEND, WEBHOOK_SECRET, FakeRemote, assert_disposable_database, configure_environment,
-    load_project_snapshot, make_handler, write_private_key,
+    BACKEND, WEBHOOK_SECRET, FakeRemote, add_redis_arguments, assert_disposable_database, configure_environment,
+    load_project_snapshot, make_handler, prepare_redis, write_private_key,
 )
-
-REDIS_DBS = (12, 13)
-# Keys this script's own stack writes: Celery broker/results and the API's rate-limit counters.
-CELERY_KEY_PREFIXES = ("celery", "_kombu", "unacked", "_bindings", "codelens:ratelimit:")
 
 
 class FakeRemote7(FakeRemote):
@@ -101,18 +97,6 @@ def compare(remote: FakeRemote7, base_sha: str, head_sha: str) -> dict:
     files += [{"filename": p, "status": "removed"} for p in removed]
     files += [{"filename": p, "status": "modified"} for p in new if p in old and old[p] != new[p]]
     return {"status": "ahead", "files": files}
-
-
-def guard_redis(env: dict) -> None:
-    import redis
-
-    for db in REDIS_DBS:
-        client = redis.Redis.from_url(f"{env['_redis_base']}/{db}")
-        foreign = [k for k in client.scan_iter(count=500) if not k.decode(errors="replace").startswith(
-            CELERY_KEY_PREFIXES)]
-        if foreign:
-            raise SystemExit(f"Refusing to run: Redis DB {db} holds foreign keys (e.g. {foreign[0]!r}).")
-        client.flushdb()
 
 
 def start_worker(name: str) -> subprocess.Popen:
@@ -394,7 +378,7 @@ def build_commits(remote: FakeRemote7) -> tuple:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db-url", default="postgresql+psycopg://postgres:postgres@localhost:5432/codelens_test")
-    parser.add_argument("--redis", default="redis://localhost:6379")
+    add_redis_arguments(parser, (12, 13))
     args = parser.parse_args()
     assert_disposable_database(args.db_url)
 
@@ -404,11 +388,9 @@ def main() -> int:
     commits, paths = build_commits(remote)
 
     with tempfile.TemporaryDirectory() as tmp:
-        env = configure_environment(server.server_address[1], args.db_url, args.redis, write_private_key(tmp))
-        env.update({"REDIS_URL": f"{args.redis}/{REDIS_DBS[0]}", "CELERY_BROKER_URL": f"{args.redis}/{REDIS_DBS[0]}",
-                    "CELERY_RESULT_BACKEND": f"{args.redis}/{REDIS_DBS[1]}"})
+        env = configure_environment(server.server_address[1], args.db_url, args.redis, write_private_key(tmp),
+                                    args.redis_dbs)
         os.environ.update(env)
-        env["_redis_base"] = args.redis
         sys.path.insert(0, str(BACKEND))
         os.chdir(BACKEND)
 
@@ -425,7 +407,7 @@ def main() -> int:
         cfg.set_main_option("script_location", str(BACKEND / "alembic"))
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
-        guard_redis(env)
+        prepare_redis(args.redis, args.redis_dbs)
 
         workers = [start_worker("w1"), start_worker("w2")]
         try:

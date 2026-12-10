@@ -146,15 +146,41 @@ def make_handler(remote: FakeRemote):
     return Handler
 
 
-def configure_environment(port: int, db_url: str, redis_base: str, key_path: str) -> dict:
+# Keys a previous run of these scripts can leave behind; anything else means the Redis
+# database belongs to someone else and must not be flushed.
+CELERY_KEY_PREFIXES = ("celery", "_kombu", "unacked", "_bindings", "codelens:ratelimit:")
+
+
+def add_redis_arguments(parser, default_dbs) -> None:
+    parser.add_argument("--redis", default="redis://localhost:6379")
+    parser.add_argument("--redis-dbs", type=int, nargs=2, default=list(default_dbs), metavar=("BROKER", "RESULTS"),
+                        help="Redis DB numbers for the Celery broker and results (default: %(default)s). "
+                             "They are flushed only if they hold nothing but Celery/rate-limit keys.")
+
+
+def prepare_redis(redis_base: str, dbs) -> None:
+    """Empty the script's Redis DBs, refusing if any holds keys these scripts did not write."""
+    import redis
+
+    for db in dbs:
+        client = redis.Redis.from_url(f"{redis_base}/{db}")
+        foreign = [k for k in client.scan_iter(count=500)
+                   if not k.decode(errors="replace").startswith(CELERY_KEY_PREFIXES)]
+        if foreign:
+            raise SystemExit(f"Refusing to run: Redis DB {db} holds foreign keys (e.g. {foreign[0]!r}). "
+                             "Pick other databases with --redis-dbs.")
+        client.flushdb()
+
+
+def configure_environment(port: int, db_url: str, redis_base: str, key_path: str, redis_dbs=(5, 6)) -> dict:
     env = {
         "ENVIRONMENT": "development",
         "DEBUG": "false",
         "DATABASE_URL": db_url,
         "ASYNC_DATABASE_URL": db_url.replace("+psycopg", "+asyncpg"),
-        "REDIS_URL": f"{redis_base}/5",
-        "CELERY_BROKER_URL": f"{redis_base}/5",
-        "CELERY_RESULT_BACKEND": f"{redis_base}/6",
+        "REDIS_URL": f"{redis_base}/{redis_dbs[0]}",
+        "CELERY_BROKER_URL": f"{redis_base}/{redis_dbs[0]}",
+        "CELERY_RESULT_BACKEND": f"{redis_base}/{redis_dbs[1]}",
         "GITHUB_API_URL": f"http://127.0.0.1:{port}",
         "GITHUB_APP_ID": "123456",
         "GITHUB_PRIVATE_KEY_PATH": key_path,
@@ -289,7 +315,7 @@ async def scenario(remote: FakeRemote, commit_files: list, expected_deleted: int
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db-url", default="postgresql+psycopg://postgres:postgres@localhost:5432/codelens_test")
-    parser.add_argument("--redis", default="redis://localhost:6379")
+    add_redis_arguments(parser, (5, 6))
     args = parser.parse_args()
 
     remote = FakeRemote()
@@ -310,7 +336,7 @@ def main() -> int:
     remote.add_commit(v1)
 
     with tempfile.TemporaryDirectory() as tmp:
-        env = configure_environment(port, args.db_url, args.redis, write_private_key(tmp))
+        configure_environment(port, args.db_url, args.redis, write_private_key(tmp), args.redis_dbs)
         sys.path.insert(0, str(BACKEND))
         os.chdir(BACKEND)
 
@@ -328,9 +354,7 @@ def main() -> int:
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
 
-        import redis
-
-        redis.Redis.from_url(env["CELERY_BROKER_URL"]).flushdb()
+        prepare_redis(args.redis, args.redis_dbs)
         worker = subprocess.Popen(
             [sys.executable, "-m", "celery", "-A", "app.workers.celery_app", "worker", "--pool=solo",
              "--loglevel=WARNING", "--without-heartbeat", "--without-gossip", "--without-mingle"],

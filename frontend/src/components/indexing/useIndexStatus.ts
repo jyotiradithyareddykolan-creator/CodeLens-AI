@@ -13,10 +13,11 @@ export function isActive(status?: IndexingStatus): boolean {
 }
 
 /** Indexing status for one repository; polls only while a job is queued or running. */
-export function useIndexStatus(repoId: string) {
+export function useIndexStatus(repoId: string | null) {
   return useQuery({
-    queryKey: indexStatusKey(repoId),
-    queryFn: () => indexingApi.status(repoId),
+    queryKey: indexStatusKey(repoId ?? ''),
+    queryFn: () => indexingApi.status(repoId as string),
+    enabled: Boolean(repoId),
     refetchInterval: (query) => (isActive(query.state.data) ? POLL_INTERVAL_MS : false),
   });
 }

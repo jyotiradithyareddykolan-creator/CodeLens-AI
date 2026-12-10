@@ -1,0 +1,68 @@
+# Release smoke test: starts the whole stack in isolation, next to (not instead of) a
+# development stack. Use together with docker-compose.yml:
+#
+#   docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml up -d --build
+#   curl http://localhost:58000/ready?details=true
+#   docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml down -v
+#
+# * Own project, container names, host ports and (fresh, throw-away) volumes.
+# * Database codelens_compose_test inside its own container; never codelens_ai.
+# * The real .env is NOT loaded and no private key is mounted: GitHub and Gemini are
+#   unconfigured, so this proves startup, migrations, health and the worker only.
+name: codelens_smoke
+
+x-smoke-env: &smoke-env
+  ENVIRONMENT: development
+  POSTGRES_HOST: db
+  POSTGRES_DB: codelens_compose_test
+  REDIS_HOST: redis
+  DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/codelens_compose_test
+  ASYNC_DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/codelens_compose_test
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  FRONTEND_URL: http://localhost:55173
+  BACKEND_URL: http://localhost:58000
+
+services:
+  db:
+    container_name: codelens_smoke_db
+    restart: "no"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: codelens_compose_test
+    ports: !override
+      - "55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d codelens_compose_test"]
+
+  redis:
+    container_name: codelens_smoke_redis
+    restart: "no"
+    ports: !override
+      - "56379:6379"
+
+  backend:
+    container_name: codelens_smoke_backend
+    restart: "no"
+    env_file: !reset []
+    environment: !override
+      <<: *smoke-env
+    volumes: !reset []
+    ports: !override
+      - "58000:8000"
+
+  celery_worker:
+    container_name: codelens_smoke_worker
+    restart: "no"
+    env_file: !reset []
+    environment: !override
+      <<: *smoke-env
+    volumes: !reset []
+
+  frontend:
+    container_name: codelens_smoke_frontend
+    restart: "no"
+    ports: !override
+      - "55173:80"

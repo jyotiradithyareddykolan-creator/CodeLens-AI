@@ -2,12 +2,12 @@ import uuid
 from datetime import datetime
 from typing import Any, List, Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.config import settings
 from app.database.session import Base
-from app.models.base import GUID, AdaptiveVector, TimestampMixin
+from app.models.base import GUID, AdaptiveVector, TimestampMixin, UTCDateTime
 
 # pgvector HNSW indexes support at most 2000 dimensions.
 HNSW_MAX_DIMENSIONS = 2000
@@ -267,16 +267,16 @@ class IndexingJob(Base, TimestampMixin):
     embeddings_reused: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     stats: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # skip reasons, calibration, ...
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    heartbeat_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     # Phase 7. mode: initial | incremental | full | noop | superseded. A worker owns a
     # running job only while it holds the lease; every write checks the token, so a worker
     # whose lease expired (and was taken over) can never overwrite newer data.
     mode: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     lease_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     superseded_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(GUID(), nullable=True)
     duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 

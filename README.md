@@ -7,167 +7,261 @@
 
 ## Overview
 
-**CodeLens AI** is a production-grade developer platform combining repository AST parsing (Tree-sitter), hybrid retrieval (PostgreSQL full-text search + pgvector 768-dim embeddings), and multi-agent LangGraph workflows to provide:
+**CodeLens AI** is a developer platform that connects to GitHub repositories through a read-only GitHub App and combines Tree-sitter parsing, hybrid retrieval (PostgreSQL full-text search + pgvector embeddings) and LangGraph review workflows to provide:
 1. **Codebase Intelligence**: Repository-aware RAG chat whose answers cite exact, backend-validated file/line ranges (and say so when the indexed code is not enough to answer).
 2. **Automated Pull Request Analysis**: Deep multi-vector review (bugs, security, performance, breaking changes, regressions, missing tests).
 3. **Cross-File Impact & Dependency Graph**: A static import/call/inheritance graph with an interactive explorer and change-impact analysis (confirmed vs. possible relationships are always distinguished).
-4. **Read-Only Safety**: Strictly zero code alteration or unauthorized commits to connected repositories.
-5. **Interactive Demo Mode**: Out-of-the-box preloaded scenarios demonstrating real-world bugs, SQL injection, and breaking changes.
+4. **Incremental indexing**: pushes re-index only the changed files; results always come from one published commit.
+5. **Read-Only Safety**: CodeLens never writes to connected repositories: no commits, merges, comments or review submissions, and it never executes repository code.
 
 ---
 
 ## Technology Stack
 
-- **Frontend**: React 18/19, Vite, TypeScript, Tailwind CSS, shadcn/ui design system, React Router, TanStack Query, Axios, Lucide React, React Flow.
+- **Frontend**: React 18, Vite 5, TypeScript 5, Tailwind CSS 3, React Router 6, TanStack Query 5, Axios, Lucide React, React Flow (`@xyflow/react`) with dagre layout.
 - **Backend**: Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.0 (async & sync), Alembic.
 - **Database & Vectors**: PostgreSQL 16 with `pgvector` extension (768-dimensional `gemini-embedding-2` embeddings) and PostgreSQL full-text search.
 - **Async Queue**: Redis & Celery background workers.
-- **AI & Analysis**: Google Gemini API, LangChain, LangGraph, Tree-sitter AST parsers.
+- **AI & Analysis**: Google Gemini API (embeddings and generation), LangGraph (with `langchain-core`), Tree-sitter parsers.
 - **Containerization**: Docker & Docker Compose.
 
 ---
 
+## Architecture
+
+```
+ Browser ── React SPA (Vite build, served by nginx in Docker)
+    │  Bearer session JWT (issued after GitHub sign-in)
+    ▼
+ FastAPI  /api/v1/*  (also served at /api/* for older clients)
+    │  auth · repositories · indexing · search · chat · graph · pull requests · webhooks
+    │                                                  ▲ HMAC-verified, idempotent
+    ├── PostgreSQL 16 + pgvector ── users, installations, repositories, indexed files,
+    │                               chunks, embeddings, symbols, graph, conversations,
+    │                               pull requests, analyses (Alembic 001–008)
+    ├── Redis ── Celery broker/results, shared rate-limit counters
+    └── Celery worker ── indexing jobs, PR analyses, graph rebuilds
+            │  read-only GitHub App installation tokens
+            ├── GitHub REST API (trees, blobs, compare, pull requests)
+            └── Google Gemini (embeddings, chat answers, AI review findings)
+```
+
+* **One published snapshot per repository.** An indexing job writes a complete snapshot
+  (files, chunks, embeddings, symbols and the dependency graph) in one transaction and
+  then publishes `last_indexed_commit`. Search, chat, the graph explorer and PR analysis
+  all read that snapshot; a newer commit that is still indexing is reported, not mixed in.
+* **Leases and fencing.** Indexing jobs and PR analyses hold a lease token; a worker that
+  loses its lease (superseded, cancelled, timed out) cannot publish.
+* **Reports are frozen.** A PR analysis stores its findings, impact relationships and the
+  graph evidence it used; later indexing does not change a completed report, and chat
+  citations keep the snippet and commit they were made from.
+* **Tenant isolation.** Every repository-scoped query goes through the owner's GitHub
+  installation; another user's resources answer 404, not 403.
+
+## Main features
+
+| Area | What it does |
+|---|---|
+| Sign-in & GitHub | GitHub App sign-in, installation discovery, read-only repository connection, signed webhooks |
+| Indexing | Discovery with secret screening, Tree-sitter parsing, syntax-aware chunks, Gemini embeddings; initial, incremental (changed files only), full and no-op runs; rename handling; retry and recovery |
+| Search & chat | Hybrid vector + keyword retrieval, grounded answers with validated file/line citations, saved conversations, citation viewer |
+| Dependency explorer | Import/call/inheritance graph with confirmed vs. possible edges, callers/callees/dependents, change-impact analysis |
+| PR analyzer | Commit-pinned diff analysis, deterministic rules, validated AI reviewers, graph impact with test evidence, risk score, history |
+| Operations | `/health`, `/ready` (database, Redis, optional worker ping), per-user rate limits, structured errors |
+
+## Screenshots and demos
+
+No screenshots are checked into this repository. The behaviour above is covered by the
+automated tests and the local end-to-end scripts in `backend/scripts/` (see
+[Test commands](#test-commands)).
+
 ## Project Structure
 
 ```
-codelens-ai/
-|-- frontend/               # React + Vite + TypeScript web application
+ai_code_analyzer/
+|-- frontend/                 # React + Vite + TypeScript web application
 |   |-- src/
-|   |   |-- components/     # Layout, Sidebar, Header, UI widgets
-|   |   |-- pages/          # Overview, Repositories, Chat, PRs, Dependency Analysis, Settings
-|   |   |-- services/       # Axios API client
-|   |   |-- types/          # TypeScript interface contracts
+|   |   |-- components/       # layout, overview, indexing, chat, graph, pull-requests
+|   |   |-- pages/            # Overview, Repositories, Chat, Pull Requests, PR report,
+|   |   |                     # Dependency Analysis, Review History, Settings
+|   |   |-- services/api.ts   # Axios API client (session token, 401 handling)
+|   |   |-- types/            # TypeScript API contracts
+|   |-- nginx.conf            # SPA + /api reverse proxy for the Docker image
 |   |-- Dockerfile
-|   |-- package.json
-|   |-- vite.config.ts
 |
-|-- backend/                # FastAPI backend & Celery workers
+|-- backend/                  # FastAPI API and Celery worker (one image)
 |   |-- app/
-|   |   |-- api/v1/         # Health & REST API routers (auth, repositories, indexing, chat)
-|   |   |-- core/           # Pydantic BaseSettings config, security, rate limiting
-|   |   |-- indexing/       # Phase 3: discovery, parsing, chunking, embeddings, store
-|   |   |-- rag/            # Phase 4: query analysis, hybrid retrieval, context, generation, chat
-|   |   |-- database/       # Async/Sync engines & session makers
-|   |   |-- models/         # 17 SQLAlchemy models
-|   |   |-- schemas/        # Pydantic request/response schemas
-|   |   |-- workers/        # Celery task definitions
-|   |   |-- main.py         # FastAPI application entrypoint
-|   |-- alembic/            # Migrations with pgvector support
-|   |-- tests/              # Pytest test suite
-|   |-- Dockerfile
-|   |-- requirements.txt
+|   |   |-- api/v1/           # health, auth, github, webhooks, repositories, indexing,
+|   |   |                     # graph, chat, pull requests
+|   |   |-- core/             # settings, security (JWT, webhook HMAC), rate limiting
+|   |   |-- indexing/         # discovery, parsing, chunking, embeddings, change detection,
+|   |   |                     # jobs (leases), pipeline, snapshot store
+|   |   |-- graph/            # extraction, resolution, queries, impact engine
+|   |   |-- rag/              # query analysis, retrieval, context, generation, chat
+|   |   |-- pr_analysis/      # diff analysis, rules, LangGraph workflow, runner, lifecycle
+|   |   |-- models/           # SQLAlchemy models; schemas/ for Pydantic contracts
+|   |   |-- workers/          # Celery app and tasks
+|   |-- alembic/versions/     # migrations 001–008
+|   |-- scripts/              # local end-to-end checks (disposable *_test databases only)
+|   |-- tests/                # pytest suite (SQLite; PostgreSQL when configured)
 |
-|-- docker-compose.yml      # Orchestration for DB, Redis, Backend, Celery, Frontend
-|-- .env.example            # Environment configuration template
-|-- .gitignore              # Git ignore rules
-|-- README.md               # Documentation
+|-- docker-compose.yml        # db, redis, backend, celery_worker, frontend
+|-- docker-compose.smoke.yml  # isolated release smoke test (see Docker startup)
+|-- docs/RELEASE_CHECKLIST.md # Phase 8 release-readiness checklist
+|-- .env.example              # configuration template (copy to .env)
 ```
 
 ---
 
-## Local Development Quick Start
+## Getting started
 
-### Option A: Using Docker Compose (Recommended)
+### Prerequisites
 
-1. Clone repository and copy environment configuration:
-   ```bash
-   cp .env.example .env
-   ```
+* Python 3.12, Node.js 20 or newer (24 was used during development), npm.
+* PostgreSQL 16 with the `pgvector` extension and Redis 7. The easiest source is Docker:
+  `docker compose up -d db redis`.
+* A GitHub App you control (see [GitHub App setup](#github-app-setup)).
+* A Google Gemini API key for embeddings, chat answers and AI review. Without one,
+  indexing cannot embed, chat answers "AI chat is not configured", and PR
+  analysis runs its deterministic checks only.
+
+### Installation
+
+```bash
+git clone <this repository> && cd ai_code_analyzer
+cp .env.example .env              # then edit .env (next section)
+
+cd backend
+python -m venv venv
+venv\Scripts\activate             # Linux/macOS: source venv/bin/activate
+pip install -r requirements.txt
+
+cd ../frontend
+npm install
+```
+
+### Environment configuration
+
+All configuration is read from `.env` at the repository root (see `.env.example`; every
+key has a comment). The groups are:
+
+* **Server**: `ENVIRONMENT`, `DEBUG`, `SECRET_KEY`, `FRONTEND_URL`, `BACKEND_URL`,
+  `BACKEND_CORS_ORIGINS`, session lifetimes.
+* **Database / Redis / Celery** URLs.
+* **Gemini**: `GEMINI_API_KEY`, embedding model and dimensions, chat model.
+* **GitHub App**: app id, slug, client id/secret, webhook secret, private key.
+* **Limits**: per-user rate limits, indexing, RAG, PR-analysis and graph limits.
+
+With `ENVIRONMENT=production` the API refuses to start with a placeholder or short
+`SECRET_KEY`, with `DEBUG` or SQL echo enabled, or without `GITHUB_WEBHOOK_SECRET`.
+Never commit `.env` or the private key (`.gitignore` covers `.env`, `*.pem` and `secrets/`).
+
+### Database setup
+
+```bash
+docker compose up -d db           # PostgreSQL 16 + pgvector on localhost:5432
+```
+The container creates the database named by `POSTGRES_DB` (default `codelens_ai`). Any
+PostgreSQL 16 server works if the `vector` extension is installable; migration 001 runs
+`CREATE EXTENSION IF NOT EXISTS vector`.
+
+### Redis and Celery setup
+
+```bash
+docker compose up -d redis        # Redis 7 on localhost:6379
+cd backend
+celery -A app.workers.celery_app worker --loglevel=info --pool=solo   # --pool=solo on Windows
+```
+The API only queues work; indexing, PR analyses and graph rebuilds run in the worker.
+`GET /ready?details=true` reports whether a worker answers.
+
+### Database migrations
+
+The schema is managed only by Alembic; the API never creates tables.
+```bash
+cd backend
+alembic upgrade head              # apply 001–008
+alembic current                   # show the applied revision
+```
+If you have an old local SQLite file created by an early version (tables but no
+`alembic_version` table), delete it and run `alembic upgrade head`, or mark it current
+with `alembic stamp head`.
+
+### Backend startup
+
+```bash
+cd backend
+uvicorn app.main:app --reload --port 8000
+```
+* OpenAPI docs: http://localhost:8000/api/v1/docs
+* Liveness: http://localhost:8000/health · Readiness: http://localhost:8000/ready
+
+### Frontend startup
+
+```bash
+cd frontend
+npm run dev                       # http://localhost:5173
+npm run build                     # type-check + production build into dist/
+```
+The dev server proxies `/api`, `/health` and `/ready` to http://localhost:8000. To call
+another backend directly, set `VITE_API_URL` at build time and list the frontend's origin
+in the backend's `BACKEND_CORS_ORIGINS`.
+
+### Docker startup
+
+1. `cp .env.example .env` and fill it in.
 2. Make the GitHub App private key available to the containers. A host path such as
    `C:\Users\you\keys\app.pem` does not exist inside Linux containers, so Compose mounts the
    file read-only at `/run/secrets/github-app.pem` and points `GITHUB_PRIVATE_KEY_PATH` there.
    Either copy the key to `./secrets/github-app.pem` (git-ignored), or set its host path in `.env`:
-   ```bash
-   GITHUB_PRIVATE_KEY_FILE=C:/Users/you/keys/app.pem
-   ```
+   `GITHUB_PRIVATE_KEY_FILE=C:/Users/you/keys/app.pem`.
    (Compose overrides the database, Redis and Celery URLs to the container hostnames, so the
    `localhost` values in `.env` keep working for local, non-Docker development.)
-3. Start all services (PostgreSQL + pgvector, Redis, FastAPI, Celery, React):
-   ```bash
-   docker compose up --build
-   ```
-4. Access services:
-   - **Frontend Dashboard**: [http://localhost:5173](http://localhost:5173)
-   - **FastAPI OpenAPI Docs**: [http://localhost:8000/api/v1/docs](http://localhost:8000/api/v1/docs)
-   - **Liveness Health Check**: [http://localhost:8000/health](http://localhost:8000/health)
-   - **Readiness Probe**: [http://localhost:8000/ready](http://localhost:8000/ready)
+3. `docker compose up --build` starts PostgreSQL + pgvector, Redis, the API (which runs
+   `alembic upgrade head` first), the Celery worker and the nginx-served frontend.
+4. Frontend http://localhost:5173 · API docs http://localhost:8000/api/v1/docs ·
+   http://localhost:8000/health · http://localhost:8000/ready
 
----
-
-### Option B: Running Locally on Host
-
-#### 1. Backend Setup
+**Isolated smoke test.** `docker-compose.smoke.yml` starts the same images as a separate
+project (`codelens_smoke`) with its own containers, fresh volumes, host ports
+55432/56379/58000/55173 and a database named `codelens_compose_test`. It does not load
+`.env` or mount a key, so it checks startup, migrations, health and the worker, not
+GitHub or Gemini:
 ```bash
-# Navigate to backend
-cd backend
-
-# Create & activate Python 3.12 virtual environment
-python -m venv venv
-# On Windows:
-venv\Scripts\activate
-# On Linux/macOS:
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run migrations
-alembic upgrade head
-
-# Run backend test suite
-pytest tests -v
-
-# Start FastAPI server
-uvicorn app.main:app --reload --port 8000
+docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml up -d --build
+curl "http://localhost:58000/ready?details=true"
+docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml down -v
 ```
+Requires Docker Compose 2.24 or newer (`!override` / `!reset` tags).
 
-#### 2. Celery Worker (in a separate terminal)
-Indexing runs in the worker; the API only queues jobs. Redis must be running.
+### Test commands
+
 ```bash
 cd backend
-venv\Scripts\activate
-# Windows needs the solo pool (Celery's default prefork pool is not supported on Windows)
-celery -A app.workers.celery_app worker --loglevel=info --pool=solo
-```
+pytest tests -q                   # full suite on SQLite
 
-#### 3. Frontend Setup (in a separate terminal)
-```bash
-cd frontend
-npm install
-npm run dev        # development server
-npm test           # Vitest component tests
-npm run build      # type-check + production build
-```
-
-#### Local end-to-end check (optional)
-`backend/scripts/e2e_local.py` runs the real API, a real Celery worker, Redis and
-PostgreSQL + pgvector, with GitHub and Gemini replaced by a local HTTP server serving
-this project's own source. It wipes the disposable `codelens_test` database.
-```bash
-cd backend
-venv\Scripts\python scripts\e2e_local.py
-```
-
-Phase 7's multi-commit check (two Celery workers, supersession, renames, failure
-recovery, performance figures) is `scripts\e2e_incremental_local.py`; see
-[Advanced Incremental Indexing](#advanced-incremental-indexing-phase-7).
-
-#### Live PostgreSQL tests (optional)
-The default test suite uses SQLite. To also run migrations, type checks and pgvector
-queries against real PostgreSQL, start the database (`docker compose up -d db`), create a
-**disposable** database, and point the tests at it. These tests drop and recreate every
-table in that database, so never use your development database.
-```bash
+# Also on PostgreSQL: a DISPOSABLE database whose name ends in _test. The suite drops and
+# recreates every table there and refuses any other database name.
 docker exec codelens_db createdb -U postgres codelens_test
-CODELENS_TEST_POSTGRES_URL=postgresql+psycopg://postgres:postgres@localhost:5432/codelens_test pytest tests -v
-```
-(In PowerShell: `$env:CODELENS_TEST_POSTGRES_URL="postgresql+psycopg://..."` then `pytest`.)
+CODELENS_TEST_POSTGRES_URL=postgresql+psycopg://postgres:postgres@localhost:5432/codelens_test pytest tests -q
+# PowerShell: $env:CODELENS_TEST_POSTGRES_URL="postgresql+psycopg://..."; pytest tests -q
 
-> **Database schema is managed only by Alembic.** The API no longer creates tables at
-> startup; always run `alembic upgrade head` first (Docker Compose does this for you).
-> If you have an older local SQLite file that was created automatically by a previous
-> version (it has tables but no `alembic_version` table), either delete it and run
-> `alembic upgrade head`, or mark it as current with `alembic stamp head`.
+cd ../frontend
+npm test                          # Vitest
+npx tsc --noEmit -p .             # type check
+npm run build                     # production build
+```
+Useful subsets: `tests/test_platform_workflow.py` (the whole product flow across every
+feature, on both databases), `tests/test_api_contracts.py` (authentication, tenant
+isolation and error format for every route), `tests/test_migrations.py` (Alembic chain).
+
+**Local end-to-end scripts** (real API, real Celery worker, Redis and PostgreSQL; GitHub
+and Gemini replaced by a local fake server; each refuses a database not ending in `_test`):
+* `scripts\e2e_local.py`: connect → index → search → chat.
+* `scripts\e2e_pr_local.py`: webhook → PR analysis.
+* `scripts\e2e_incremental_local.py`: multi-commit incremental indexing with two workers,
+  supersession, renames, failure recovery and timings; see
+  [Advanced Incremental Indexing](#advanced-incremental-indexing-phase-7).
 
 ---
 
@@ -1046,9 +1140,128 @@ Other results of the same run:
 
 ---
 
+## Platform integration and release readiness (Phase 8)
+
+Phase 8 added no new product feature. It checked that the seven phases work as one
+product, fixed the gaps found, and recorded what was verified (see
+[`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md)).
+
+**Integration fixes**
+* Connecting a repository now starts its first indexing run. If indexing cannot be
+  queued, the dialog says so and points to the repository's *Index* action.
+* Chat shows when a newer commit is being indexed, or failed to index, and that answers
+  still come from the published snapshot.
+* The PR report's graph-evidence label says why evidence is stale (files indexed at
+  another version, a graph older than the index, or indexing pending at analysis time).
+* `GET /graph/search` rejects an unknown `kind` with 422; previously it returned an empty list.
+* The Overview tiles show real counts (indexed chunks, completed PR reports) and say
+  when they could not be loaded. The Settings page no longer implies it configures anything.
+
+**Hardening**
+* Unhandled exceptions become a JSON 500 with a generic message: no exception text,
+  SQL, URLs or credentials, and CORS headers are kept so browsers can show the error.
+* Every timestamp column returns timezone-aware UTC on SQLite as well as PostgreSQL, so
+  API timestamps always carry an offset.
+* nginx adds `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy`.
+* The end-to-end scripts refuse to flush a Redis database holding anything but Celery or
+  rate-limit keys, and take `--redis-dbs`.
+* `.env.example` documents every setting an operator may need, including CORS origins,
+  session lifetimes, the indexing lease and the graph rate limits.
+
+**New tests**
+* `tests/test_platform_workflow.py` (SQLite and PostgreSQL). One repository goes through:
+  index at commit C1 → hybrid search → chat with a verified citation → graph callers →
+  PR analysis whose impact includes callers and the covering test → a push to C2 deletes
+  a file → incremental reindex. The graph, search and source viewer then reflect C2,
+  while the PR report and the chat citation stay unchanged. Another user gets 404
+  everywhere. Disconnecting a repository during a PR analysis leaves no rows behind.
+* `tests/test_api_contracts.py`, driven by the OpenAPI schema so new routes are covered
+  automatically:
+  * every private route answers 401 without a valid session;
+  * no route discloses or changes another user's repository, job, file, conversation,
+    pull request or analysis;
+  * `/api` and `/api/v1` expose the same routes;
+  * a uniform error shape, and the 500 handler leaks nothing.
+* Frontend: auto-indexing after connect, the freshness notice, graph-evidence notes and
+  the Overview counts.
+
+**Measured performance** (this machine, not a benchmark). In-process API timings over 20
+requests each, on PostgreSQL with a synthetic 220-file repository (1,239 chunks). Network,
+Gemini and GitHub latency are excluded; the embedder is a local fake.
+
+| Request | p50 | p95 |
+|---|---|---|
+| Hybrid search | 114 ms | 141 ms |
+| Keyword search | 37 ms | 51 ms |
+| Graph overview | 55 ms | 69 ms |
+| Graph search | 68 ms | 84 ms |
+| Graph callers | 71 ms | 87 ms |
+| Change impact (1 file) | 96 ms | 119 ms |
+| Index status | 40 ms | 50 ms |
+
+* A complete PR analysis with a fake GitHub and scripted reviewers took 670 ms.
+* The Phase 7 real-stack script reran on the 128-file fixture:
+
+  | Run | Time | Embedding calls |
+  |---|---|---|
+  | Initial | 61.7 s | 40 |
+  | Incremental, one file | 2.8 s | 1 |
+  | No-op | 0.8 s | 0 |
+  | Full rebuild, warm cache | 49.5 s | 0 |
+
+* Frontend production build: 7.1 s. Main bundle 407 KB (122 KB gzip); the lazily loaded
+  Dependency Analysis chunk is 262 KB (85 KB gzip).
+
+**Docker (verified 2026-12-10).**
+* Both images build: backend 1.08 GB, frontend 103 MB.
+* The first backend build failed while downloading dependencies:
+  * pip read timeouts against `files.pythonhosted.org`, then "No matching distribution
+    found for xxhash>=3.5.0";
+  * the same `pip download` in a fresh `python:3.12-slim` container succeeded minutes later;
+  * the retry built after 29 minutes and 12 network retries.
+
+  This is a slow or unstable network during the build, not an application defect.
+* The isolated `docker-compose.smoke.yml` stack started:
+  * migrations 001→008 applied;
+  * `/health` was healthy;
+  * `/ready?details=true` reported the database (pgvector 0.8.7), Redis and one Celery worker;
+  * nginx served the SPA and its fallback routes, proxied `/api` (401 when signed out)
+    and sent the new security headers.
+
+## Known limitations
+
+These are the platform-wide limitations. Each feature section above lists its own
+details.
+
+* **External services are not verified by the automated tests.** GitHub and Gemini are
+  replaced by fakes in the tests and the end-to-end scripts. The real GitHub App and
+  Gemini were exercised manually in earlier phases, not in Phase 8.
+* **Sessions**:
+  * the session JWT is kept in `localStorage`, so an XSS bug would expose it (React
+    escaping and the absence of `dangerouslySetInnerHTML` reduce the risk);
+  * logout is client-side; tokens stay valid until they expire (7 days by default).
+* **Sharing**: an installation belongs to the first CodeLens user who links it; there
+  are no teams or shared repositories.
+* **One branch** per repository is indexed at a time.
+* **Static analysis only**: the dependency graph and impact analysis are static and
+  best-effort for dynamic calls; possible edges are labelled as such. Repository code is
+  never executed.
+* **Containers**:
+  * the backend and worker images run as root; switching to a non-root user needs the
+    mounted private key to be readable by that user;
+  * no Content-Security-Policy is set yet.
+* **Rate limits** are per user and fixed-window; without Redis they fall back to
+  per-process counters.
+* **Readiness** lists only the retrieval features under `features`; the PR analyzer and
+  graph are not reported there.
+* **Scale**: performance was measured on one development machine with repositories of
+  up to about 220 files. Large monorepos have not been measured.
+
+---
+
 ## Current Status
 
-**Phases 1–7 are implemented**:
+**Phases 1–8 are implemented**:
 * foundation;
 * GitHub App integration: sign-in, installations, read-only repository access, webhooks;
 * repository indexing: discovery, secret screening, Tree-sitter parsing, syntax-aware
@@ -1060,15 +1273,13 @@ Other results of the same run:
   history pages;
 * dependency graph and change impact: call/inheritance extraction, cross-file resolution
   with confirmed vs. possible states, incremental builds in the index transaction, graph
-  APIs, the impact engine, the Dependency Analysis page, and graph evidence in PR
-  analyses.
+  APIs, the impact engine, the Dependency Analysis page, and graph evidence in PR analyses;
 * advanced incremental indexing: structured change detection with rename handling,
   partial re-indexing with configuration-aware embedding reuse, leases, fencing,
-  supersession and atomic publication, branch tracking, and run summaries in the UI.
+  supersession and atomic publication, branch tracking, and run summaries in the UI;
+* platform integration and release readiness: cross-feature workflow and API-contract
+  tests, error and timestamp hardening, frontend integration fixes, verified Docker
+  images and Compose startup, and the release checklist.
 
-Docker: the Phase 6 `docker compose build` attempt did not complete. Inside the
-container, `pip` timed out reading from `files.pythonhosted.org` ("Read timed out") and
-then could not find `xxhash>=3.5.0` (a langgraph dependency), so this was a network or
-package-index failure during dependency download, not a code error. The images have not
-been verified with the Phase 6 code; the local stack (FastAPI + Celery + Redis +
-PostgreSQL) was verified end to end instead. Phase 8 has not been started.
+Release status: see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md). Real
+GitHub and Gemini were **not** exercised in Phase 8.
