@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
     OAUTH_STATE_EXPIRE_SECONDS: int = 600
+    # Browser session cookie (HttpOnly, SameSite=Lax; Secure when BACKEND_URL is https).
+    # Leave the domain empty (host-only) unless the frontend is served from a sibling
+    # subdomain of the API, e.g. ".example.com".
+    SESSION_COOKIE_DOMAIN: Optional[str] = None
 
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = [
@@ -277,6 +281,18 @@ class Settings(BaseSettings):
             problems.append("DATABASE_ECHO must be false")
         if not self.GITHUB_WEBHOOK_SECRET:
             problems.append("GITHUB_WEBHOOK_SECRET must be set")
+        missing = [name for name in ("GITHUB_APP_ID", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")
+                   if not getattr(self, name)]
+        if missing:
+            problems.append(", ".join(missing) + " must be set")
+        if not (self.GITHUB_PRIVATE_KEY or self.GITHUB_PRIVATE_KEY_PATH):
+            problems.append("GITHUB_PRIVATE_KEY or GITHUB_PRIVATE_KEY_PATH must be set")
+        # The session cookie is only marked Secure over https.
+        for name in ("FRONTEND_URL", "BACKEND_URL"):
+            if not getattr(self, name).startswith("https://"):
+                problems.append(f"{name} must use https")
+        if any(o == "*" or not o.startswith("https://") for o in self.BACKEND_CORS_ORIGINS):
+            problems.append("BACKEND_CORS_ORIGINS must list explicit https origins")
         if problems:
             raise ValueError("Unsafe production configuration: " + "; ".join(problems))
         return self

@@ -1,5 +1,5 @@
 from app.database.session import Base
-from app.models.user import User
+from app.models.user import AuthSession, User
 from app.models.github import GitHubInstallation, WebhookEvent
 from app.models.repository import Repository, RepositoryBranch, Commit
 from app.models.indexing import ChunkEmbedding, CodeChunk, CodeSymbol, Dependency, IndexedFile, IndexingJob
@@ -10,6 +10,7 @@ from app.models.task import BackgroundTask
 __all__ = [
     "Base",
     "User",
+    "AuthSession",
     "GitHubInstallation",
     "WebhookEvent",
     "Repository",

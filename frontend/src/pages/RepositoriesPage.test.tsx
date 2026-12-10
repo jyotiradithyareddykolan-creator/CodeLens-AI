@@ -7,7 +7,6 @@ import { Repository } from '../types';
 import { makeJob, makeStatus } from '../components/indexing/IndexStatusBadge.test';
 
 const api = vi.hoisted(() => ({
-  token: 'session-token' as string | null,
   getRepositories: vi.fn(),
   getMe: vi.fn(),
   status: vi.fn(),
@@ -23,7 +22,6 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({
   AUTH_CHANGED_EVENT: 'codelens:auth-changed',
-  sessionToken: { get: () => api.token, set: vi.fn(), clear: vi.fn() },
   apiErrorMessage: (e: unknown, fallback = 'Something went wrong.') => (e instanceof Error ? e.message : fallback),
   authApi: { getMe: api.getMe, getLoginUrl: vi.fn(), logout: vi.fn() },
   repositoryApi: { getRepositories: api.getRepositories, disconnectRepository: vi.fn(), connectRepository: api.connect },
@@ -54,7 +52,6 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  api.token = 'session-token';
   vi.clearAllMocks();
   api.getMe.mockResolvedValue({ authenticated: true, user: { username: 'dev', is_active: true } });
 });
@@ -62,7 +59,7 @@ afterEach(cleanup);
 
 describe('RepositoriesPage indexing integration', () => {
   it('asks signed-out users to sign in', async () => {
-    api.token = null;
+    api.getMe.mockResolvedValue({ authenticated: false, user: { username: 'guest', is_active: true } });
     renderPage();
     expect(await screen.findByText('Sign in to manage repositories')).toBeTruthy();
     expect(api.getRepositories).not.toHaveBeenCalled();

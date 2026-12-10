@@ -37,59 +37,39 @@ import {
   Subgraph,
 } from '../types';
 
-const TOKEN_STORAGE_KEY = 'codelens_session_token';
 export const AUTH_CHANGED_EVENT = 'codelens:auth-changed';
 
-// Session token helpers. Storage access is wrapped because it can throw
-// (private browsing, blocked site data).
-export const sessionToken = {
-  get(): string | null {
-    try {
-      return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  },
-  set(token: string): void {
-    try {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } catch {
-      /* ignore */
-    }
-    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
-  },
-  clear(): void {
-    try {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    } catch {
-      /* ignore */
-    }
-    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
-  },
-};
+/** Tell the app the session changed (signed in, signed out or expired). */
+export function notifyAuthChanged(): void {
+  window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+}
+
+// Sessions live in an HttpOnly cookie set by the backend; JavaScript never sees the token.
+// Earlier versions kept it in localStorage: remove any such leftover once.
+try {
+  window.localStorage.removeItem('codelens_session_token');
+} catch {
+  /* storage unavailable */
+}
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '',
+  // Send the session cookie when the API is on another origin (VITE_API_URL).
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
+    // CSRF protection: the backend refuses cookie-authenticated writes without this header,
+    // which other sites cannot add to a cross-origin request.
+    'X-Requested-With': 'XMLHttpRequest',
   },
-});
-
-api.interceptors.request.use((config) => {
-  const token = sessionToken.get();
-  if (token) {
-    config.headers = config.headers ?? {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
 });
 
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    // An expired or revoked session token: drop it so the UI shows the sign-in prompt.
-    if (error?.response?.status === 401 && sessionToken.get()) {
-      sessionToken.clear();
+    // An expired or revoked session: re-check who is signed in so the UI shows the sign-in prompt.
+    if (error?.response?.status === 401 && !String(error.config?.url ?? '').includes('/auth/me')) {
+      notifyAuthChanged();
     }
     return Promise.reject(error);
   },
@@ -371,7 +351,7 @@ export const authApi = {
     try {
       await api.post('/api/auth/logout');
     } finally {
-      sessionToken.clear();
+      notifyAuthChanged();
     }
   },
 };

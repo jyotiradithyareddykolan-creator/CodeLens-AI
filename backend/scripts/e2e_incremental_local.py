@@ -134,7 +134,7 @@ async def scenario(remote: FakeRemote7, commits: dict, paths: dict) -> dict:
     import httpx
     from sqlalchemy import func, select
 
-    from app.core.security import create_access_token
+    from app.services.session_service import issue_session
     from app.database.session import AsyncSessionLocal
     from app.main import app
     from app.models import CodeChunk, CodeSymbol, Dependency, GitHubInstallation, IndexedFile, Repository, User
@@ -151,8 +151,8 @@ async def scenario(remote: FakeRemote7, commits: dict, paths: dict) -> dict:
                           full_name="e2e7-org/codelens", default_branch="main")
         s.add(repo)
         await s.commit()
-        repo_id, user_id = repo.id, user.id
-    headers = {"Authorization": f"Bearer {create_access_token(str(user_id))}"}
+        repo_id = repo.id
+        headers = {"Authorization": f"Bearer {await issue_session(s, user)}"}
     report, checks = {}, {}
 
     async def status(client):

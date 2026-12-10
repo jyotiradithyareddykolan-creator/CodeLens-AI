@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Loader2 } from 'lucide-react';
-import { sessionToken } from '../services/api';
+import { notifyAuthChanged } from '../services/api';
 
 const ERROR_MESSAGES: Record<string, string> = {
   access_denied: 'GitHub authorization was cancelled.',
@@ -14,8 +14,8 @@ const ERROR_MESSAGES: Record<string, string> = {
 };
 
 /**
- * Landing page for the OAuth redirect. The backend puts the session token (or an
- * error code) in the URL fragment, which is never sent to any server.
+ * Landing page for the OAuth redirect. The backend has already set the HttpOnly session
+ * cookie; the URL fragment only carries "status=signed_in" or an error code.
  */
 export const AuthCallbackPage: React.FC = () => {
   const navigate = useNavigate();
@@ -27,13 +27,11 @@ export const AuthCallbackPage: React.FC = () => {
     if (handled.current) return;
     handled.current = true;
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    // Remove the token from the address bar and browser history immediately.
     window.history.replaceState(null, '', window.location.pathname);
 
-    const token = params.get('token');
     const errorCode = params.get('error');
-    if (token) {
-      sessionToken.set(token);
+    if (params.get('status') === 'signed_in') {
+      notifyAuthChanged();
       navigate('/repositories', { replace: true });
     } else {
       setError(ERROR_MESSAGES[errorCode ?? ''] ?? 'Sign-in failed. Please try again.');

@@ -152,9 +152,23 @@ key has a comment). The groups are:
 * **GitHub App**: app id, slug, client id/secret, webhook secret, private key.
 * **Limits**: per-user rate limits, indexing, RAG, PR-analysis and graph limits.
 
-With `ENVIRONMENT=production` the API refuses to start with a placeholder or short
-`SECRET_KEY`, with `DEBUG` or SQL echo enabled, or without `GITHUB_WEBHOOK_SECRET`.
+With `ENVIRONMENT=production` the API refuses to start, listing every problem without
+echoing secret values, if any of the following holds:
+* `SECRET_KEY` is a placeholder or too short;
+* `DEBUG` or SQL echo is enabled;
+* `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` or a
+  private key is missing;
+* `FRONTEND_URL` or `BACKEND_URL` is not https;
+* `BACKEND_CORS_ORIGINS` contains `*` or an `http://` origin.
+
+`/docs`, `/redoc` and `/openapi.json` are disabled in production.
 Never commit `.env` or the private key (`.gitignore` covers `.env`, `*.pem` and `secrets/`).
+
+**Secure configuration checklist:** generate `SECRET_KEY` with
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`; keep `.env` readable only
+by the deploying user; mount the private key read-only and readable by uid 10001 (the
+containers' user); keep `DEBUG=False`; list only your https frontend origin in
+`BACKEND_CORS_ORIGINS`.
 
 ### Database setup
 
@@ -219,8 +233,30 @@ in the backend's `BACKEND_CORS_ORIGINS`.
    `localhost` values in `.env` keep working for local, non-Docker development.)
 3. `docker compose up --build` starts PostgreSQL + pgvector, Redis, the API (which runs
    `alembic upgrade head` first), the Celery worker and the nginx-served frontend.
-4. Frontend http://localhost:5173 · API docs http://localhost:8000/api/v1/docs ·
-   http://localhost:8000/health · http://localhost:8000/ready
+4. Frontend http://localhost:5173 · API docs http://localhost:8000/api/v1/docs (not in
+   production) · http://localhost:8000/health · http://localhost:8000/ready
+
+**Containers run as non-root users.** The backend and worker run as `codelens`
+(uid 10001; build argument `APP_UID`), and the frontend runs on
+`nginxinc/nginx-unprivileged` (uid 101), listening on port **8080** inside the container.
+The mounted private key must be readable by uid 10001: on Linux,
+`chown 10001 secrets/github-app.pem && chmod 400 secrets/github-app.pem`. If it is not,
+the API reports "The GitHub App private key file exists but cannot be read".
+nginx sends a Content-Security-Policy, `Permissions-Policy`, `X-Frame-Options: DENY`,
+`X-Content-Type-Options` and `Referrer-Policy` on every response.
+
+**Production deployment outline:**
+1. Put TLS in front of nginx (or a load balancer) and serve the SPA and `/api` from one
+   https origin.
+2. Set `ENVIRONMENT=production`, https `FRONTEND_URL`/`BACKEND_URL` and matching
+   `BACKEND_CORS_ORIGINS`.
+3. Use managed PostgreSQL 16 with pgvector and a private Redis instance. Back up
+   PostgreSQL; Redis holds only queues, rate-limit counters and results.
+4. Supply secrets from the environment or a secret store, never baked into images.
+5. Run at least one worker. Scale the API and workers independently.
+
+See [`docs/PRODUCTION_HARDENING.md`](docs/PRODUCTION_HARDENING.md) for the staging
+validation procedure and the remaining risks.
 
 **Isolated smoke test.** `docker-compose.smoke.yml` starts the same images as a separate
 project (`codelens_smoke`) with its own containers, fresh volumes, host ports
@@ -262,6 +298,17 @@ and Gemini replaced by a local fake server; each refuses a database not ending i
 * `scripts\e2e_incremental_local.py`: multi-commit incremental indexing with two workers,
   supersession, renames, failure recovery and timings; see
   [Advanced Incremental Indexing](#advanced-incremental-indexing-phase-7).
+* `scripts\e2e_worker_crash_local.py`: a worker is killed in the middle of a job; shows how
+  the job is recovered (shortened lease and stale timeouts).
+
+Pass `--db-url` with a disposable `*_test` database and `--redis-dbs` with two **empty**
+Redis databases, e.g. `--redis-dbs 10 11`.
+
+**Real-service validation (opt-in, sends requests to Google and GitHub with `.env`
+credentials):** `scripts\validate_live_services.py github-app --yes-call-real-services`
+(read-only, App-level endpoints only) and `scripts\validate_live_services.py gemini
+--yes-call-real-services --db-url <disposable *_test URL>` (synthetic sample files
+only). Neither runs in the test suite.
 
 ---
 
@@ -274,6 +321,8 @@ access is read-only.
 2. **Repository permissions** (read-only): *Contents: Read*, *Metadata: Read*,
    *Pull requests: Read*. Do not grant any write permission.
 3. **Subscribe to events**: *Installation*, *Installation repositories*, *Push*, *Pull request*.
+   Without these, pushes and pull requests never reach CodeLens. `validate_live_services.py
+   github-app` prints the App's subscribed events.
 4. **Webhook URL**: `<BACKEND_URL>/api/v1/webhooks/github`, with a random **Webhook secret**.
    For local development, expose the backend with a tunnel.
 5. **Callback URL**: `<BACKEND_URL>/api/v1/auth/callback`.
@@ -291,6 +340,22 @@ the repositories each installation was granted → connecting fetches the reposi
 metadata from GitHub. The GitHub user token is used only during sign-in and is not
 stored. Installations created while you are already a CodeLens user are also linked
 from the `installation` webhook.
+
+**Sign-in and sessions.**
+* After the GitHub callback, the API creates a server-side session (table
+  `auth_sessions`) and sets it as the `codelens_session` cookie: `HttpOnly`,
+  `SameSite=Lax`, `Path=/`, and `Secure` when `BACKEND_URL` is https.
+* The token is never put in a URL or in browser storage.
+* Sessions last `ACCESS_TOKEN_EXPIRE_MINUTES` (7 days by default). There is no refresh:
+  when a session expires, the user signs in again.
+* *Log out* revokes the session on the server immediately. Other devices stay signed in.
+* Deactivating a user ends all of their sessions at the next request.
+* Cookie-authenticated writes must send `X-Requested-With`, and their `Origin` (if any)
+  must be a trusted origin: `BACKEND_CORS_ORIGINS`, `FRONTEND_URL` or `BACKEND_URL`. The
+  SPA does this automatically.
+* Scripts and API clients may instead send `Authorization: Bearer <token>`.
+* Set `SESSION_COOKIE_DOMAIN` only if the SPA and the API are on different subdomains.
+* Upgrading to migration 009 signs every user out once.
 
 **Known limitation:** an installation belongs to the first CodeLens user who links it.
 Other members of the same organization do not see it yet.
@@ -1228,34 +1293,88 @@ Gemini and GitHub latency are excluded; the embedder is a local fake.
   * nginx served the SPA and its fallback routes, proxied `/api` (401 when signed out)
     and sent the new security headers.
 
+## Production hardening (post-Phase 8)
+
+A security audit and hardening pass followed Phase 8. The details are in
+[`docs/PRODUCTION_HARDENING.md`](docs/PRODUCTION_HARDENING.md).
+
+**Changes**
+* Server-side, revocable sessions in an HttpOnly cookie with CSRF protection, replacing
+  the `localStorage` JWT.
+* Content-Security-Policy and non-root containers.
+* Narrower CORS.
+* Stricter production start-up checks; API docs disabled in production.
+* SHA and ref validators that reject trailing newlines.
+* Case-insensitive prompt-delimiter neutralising.
+
+**Real services**
+* **GitHub App:** authentication and read-only permissions verified against the real
+  API. Real repositories, PRs and webhooks were skipped (no designated test repository;
+  `GITHUB_WEBHOOK_SECRET` is unset; the App has no subscribed events).
+* **Gemini:** verified on synthetic code: embeddings (768 dimensions), hybrid search,
+  grounded chat with valid citations, a prompt-injection probe, an invalid key and a
+  timeout.
+
+**Gemini setup.** Set `GEMINI_API_KEY`. `GEMINI_EMBEDDING_MODEL` and
+`GEMINI_EMBEDDING_DIMENSIONS` must match the database schema (768). Changing the
+dimensions needs a migration and a full re-index. Use a key restricted to the
+Generative Language API, and watch quota: indexing sends one embedding request per
+batch of chunks, and each chat answer is one generation request.
+
+**Measured on 2,020 files / 12,039 chunks (PostgreSQL, this laptop, fake embedder).**
+Publishing an index took 66 s: 21 s saving embeddings and 42 s applying the snapshot,
+including a 2.6 s graph build. API p50 times:
+
+| Request | p50 |
+|---|---|
+| Hybrid search | 217 ms |
+| Keyword search | 58 ms |
+| Graph overview | 149 ms |
+| Graph search | 80 ms |
+| Graph callers | 90 ms |
+| Neighbourhood, depth 3 | 148 ms |
+| Change impact | 225 ms |
+| Index status | 70 ms |
+
+A PR analysis took 767 ms.
+
+**Remaining blockers before production**
+* Validate against a dedicated staging repository with webhooks.
+* Make worker-crash recovery faster: today it takes up to `INDEX_STALE_JOB_MINUTES`
+  (30 min) or the broker's one-hour redelivery.
+* Upgrade React Router 7 and Vite/Vitest.
+* Replace `python-jose`, which has an advisory that is not exploitable here.
+* Add per-IP limits at the proxy for sign-in and webhooks.
+* Set up TLS, backups and monitoring.
+
 ## Known limitations
 
 These are the platform-wide limitations. Each feature section above lists its own
 details.
 
 * **External services are not verified by the automated tests.** GitHub and Gemini are
-  replaced by fakes in the tests and the end-to-end scripts. The real GitHub App and
-  Gemini were exercised manually in earlier phases, not in Phase 8.
-* **Sessions**:
-  * the session JWT is kept in `localStorage`, so an XSS bug would expose it (React
-    escaping and the absence of `dangerouslySetInnerHTML` reduce the risk);
-  * logout is client-side; tokens stay valid until they expire (7 days by default).
+  replaced by fakes in the tests and the end-to-end scripts.
+  `scripts/validate_live_services.py` checks the real APIs on demand. Real repositories,
+  PRs and webhooks have not been validated (see
+  [`docs/PRODUCTION_HARDENING.md`](docs/PRODUCTION_HARDENING.md)).
+* **Sessions**: there are no refresh tokens and no "sign out everywhere". Sessions last
+  7 days by default.
 * **Sharing**: an installation belongs to the first CodeLens user who links it; there
   are no teams or shared repositories.
 * **One branch** per repository is indexed at a time.
 * **Static analysis only**: the dependency graph and impact analysis are static and
   best-effort for dynamic calls; possible edges are labelled as such. Repository code is
   never executed.
-* **Containers**:
-  * the backend and worker images run as root; switching to a non-root user needs the
-    mounted private key to be readable by that user;
-  * no Content-Security-Policy is set yet.
+* **Worker crashes**: a job whose worker dies stays `running` until
+  `INDEX_STALE_JOB_MINUTES` (30 min) passes, or until the broker redelivers the task
+  (about 1 hour). Data stays consistent throughout.
 * **Rate limits** are per user and fixed-window; without Redis they fall back to
-  per-process counters.
+  per-process counters. The sign-in, webhook and indexing endpoints are not rate-limited.
 * **Readiness** lists only the retrieval features under `features`; the PR analyzer and
   graph are not reported there.
-* **Scale**: performance was measured on one development machine with repositories of
-  up to about 220 files. Large monorepos have not been measured.
+* **Scale**: performance was measured on one development machine with synthetic
+  repositories of up to 2,020 files. Real monorepos and concurrent users have not been
+  measured.
 
 ---
 
@@ -1281,5 +1400,10 @@ details.
   tests, error and timestamp hardening, frontend integration fixes, verified Docker
   images and Compose startup, and the release checklist.
 
-Release status: see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md). Real
-GitHub and Gemini were **not** exercised in Phase 8.
+Followed by a production-hardening pass: revocable cookie sessions with CSRF protection,
+CSP, non-root containers, stricter production configuration, and validation against the
+real GitHub App and Gemini APIs.
+
+Release status: see [`docs/RELEASE_CHECKLIST.md`](docs/RELEASE_CHECKLIST.md) and
+[`docs/PRODUCTION_HARDENING.md`](docs/PRODUCTION_HARDENING.md). CodeLens is ready for a
+**controlled staging trial**, not for production.

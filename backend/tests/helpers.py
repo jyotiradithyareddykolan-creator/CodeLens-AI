@@ -7,8 +7,8 @@ dependency overrides, and must only be imported by pytest itself (importing it a
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import create_access_token
 from app.models import GitHubInstallation, User
+from app.services.session_service import issue_session
 
 
 async def make_user_with_installation(
@@ -31,5 +31,5 @@ async def make_user_with_installation(
     )
     session.add(installation)
     await session.commit()
-    headers = {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}"}
+    headers = {"Authorization": f"Bearer {await issue_session(session, user)}"}
     return user, installation, headers

@@ -1,22 +1,24 @@
 import hmac
 import logging
 import secrets
-import uuid
 from typing import Optional
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import create_access_token, decode_access_token
 from app.database.session import get_async_db
 from app.models import User
 from app.services.github_service import GitHubServiceError, github_service
 from app.services.installation_service import link_user_installations
+from app.services.session_service import (
+    SESSION_COOKIE, clear_session_cookie, enforce_csrf, issue_session, resolve_session, revoke_session,
+    set_session_cookie,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,30 +28,30 @@ OAUTH_STATE_COOKIE = "codelens_oauth_state"
 
 
 async def get_current_user(
+    request: Request,
     db: AsyncSession = Depends(get_async_db),
     authorization: Optional[str] = Header(None),
 ) -> Optional[User]:
-    """Retrieves current user from Bearer JWT session token (None when absent/invalid)."""
-    if not authorization or not authorization.startswith("Bearer "):
-        return None
+    """The signed-in user, or ``None``.
 
-    token = authorization[len("Bearer "):].strip()
-    payload = decode_access_token(token)
-    if not payload:
+    Browsers authenticate with the HttpOnly session cookie; API clients may send the same
+    token as ``Authorization: Bearer``. Either way the token must name a live, unrevoked
+    session of an active user. Cookie-authenticated state-changing requests must also
+    pass the CSRF check (403 otherwise).
+    """
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[len("Bearer "):].strip()
+    else:
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            enforce_csrf(request)
+    if not token:
         return None
-
-    user_id_str = payload.get("sub")
-    if not user_id_str:
+    resolved = await resolve_session(db, token)
+    if resolved is None:
         return None
-
-    try:
-        user_uuid = uuid.UUID(user_id_str)
-    except (ValueError, TypeError):
-        return None
-    result = await db.execute(select(User).where(User.id == user_uuid))
-    user = result.scalar_one_or_none()
-    if user is None or not user.is_active:
-        return None
+    user, session = resolved
+    request.state.auth_session_id = session.id
     return user
 
 
@@ -71,8 +73,8 @@ def _callback_url() -> str:
 
 
 def _frontend_redirect(fragment: dict) -> RedirectResponse:
-    """Redirect to the SPA. Values travel in the URL fragment, which browsers never
-    send to servers, so session tokens do not end up in access logs or Referer headers."""
+    """Redirect to the SPA with a status or error code in the URL fragment (never sent to
+    servers). The session itself travels only in the HttpOnly cookie."""
     response = RedirectResponse(
         url=f"{settings.FRONTEND_URL}/auth/callback#{urlencode(fragment)}",
         status_code=status.HTTP_302_FOUND,
@@ -234,8 +236,10 @@ async def github_oauth_callback(
 
     await db.commit()
 
-    session_token = create_access_token(subject=str(user.id))
-    return _frontend_redirect({"token": session_token})
+    session_token = await issue_session(db, user)
+    response = _frontend_redirect({"status": "signed_in"})
+    set_session_cookie(response, session_token)
+    return response
 
 
 @router.get("/me", summary="Get Authenticated User Profile")
@@ -264,6 +268,19 @@ async def get_me(current_user: Optional[User] = Depends(get_current_user)):
 
 
 @router.post("/logout", summary="Log Out")
-async def logout():
-    """Session tokens are stateless JWTs; the client discards its token on logout."""
-    return {"status": "logged_out", "message": "Successfully logged out"}
+async def logout(
+    request: Request,
+    current_user: Optional[User] = Depends(get_current_user),
+    db: AsyncSession = Depends(get_async_db),
+):
+    """Revokes the current session (cookie or Bearer token) and clears the cookie.
+
+    Safe to call when already signed out. The revoked token is rejected from now on, even
+    though it has not expired.
+    """
+    session_id = getattr(request.state, "auth_session_id", None)
+    if current_user is not None and session_id is not None:
+        await revoke_session(db, session_id)
+    response = JSONResponse({"status": "logged_out", "message": "Successfully logged out"})
+    clear_session_cookie(response)
+    return response

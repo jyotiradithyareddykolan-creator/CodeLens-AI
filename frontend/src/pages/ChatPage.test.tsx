@@ -6,7 +6,6 @@ import { ChatPage, SUGGESTED_QUESTIONS } from './ChatPage';
 import { ChatMessage, ChatTurn, Citation, ConversationDetail, ConversationSummary, Repository, SourceFile } from '../types';
 
 const api = vi.hoisted(() => ({
-  token: 'session-token' as string | null,
   getMe: vi.fn(),
   getRepositories: vi.fn(),
   listConversations: vi.fn(),
@@ -21,7 +20,6 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({
   AUTH_CHANGED_EVENT: 'codelens:auth-changed',
-  sessionToken: { get: () => api.token, set: vi.fn(), clear: vi.fn() },
   apiErrorMessage: (e: unknown, fallback = 'Something went wrong.') => (e instanceof Error ? e.message : fallback),
   authApi: { getMe: api.getMe, getLoginUrl: vi.fn(), logout: vi.fn() },
   repositoryApi: { getRepositories: api.getRepositories },
@@ -95,7 +93,6 @@ function renderPage(path = '/chat') {
 }
 
 beforeEach(() => {
-  api.token = 'session-token';
   vi.clearAllMocks();
   api.getMe.mockResolvedValue({ authenticated: true, user: { username: 'dev', is_active: true } });
   api.getRepositories.mockResolvedValue([repo, repo2, unindexed]);
@@ -108,7 +105,7 @@ afterEach(cleanup);
 
 describe('ChatPage', () => {
   it('asks signed-out users to sign in', async () => {
-    api.token = null;
+    api.getMe.mockResolvedValue({ authenticated: false, user: { username: 'guest', is_active: true } });
     renderPage();
     expect(await screen.findByText('Sign in to chat with your codebase')).toBeTruthy();
     expect(api.getRepositories).not.toHaveBeenCalled();

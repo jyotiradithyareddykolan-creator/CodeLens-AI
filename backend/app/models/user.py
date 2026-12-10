@@ -1,10 +1,12 @@
 import uuid
 from typing import List, Optional
-from sqlalchemy import BigInteger, Boolean, String, Text
+from datetime import datetime
+
+from sqlalchemy import BigInteger, Boolean, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.session import Base
-from app.models.base import GUID, TimestampMixin
+from app.models.base import GUID, TimestampMixin, UTCDateTime
 
 
 class User(Base, TimestampMixin):
@@ -30,3 +32,19 @@ class User(Base, TimestampMixin):
     conversations: Mapped[List["Conversation"]] = relationship(
         "Conversation", back_populates="user", cascade="all, delete-orphan"
     )
+
+
+class AuthSession(Base):
+    """A signed-in browser or API client. The session JWT carries this row's id (``jti``);
+    a token is accepted only while its row exists, is not revoked and has not expired, so
+    logout and account deactivation take effect immediately."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)

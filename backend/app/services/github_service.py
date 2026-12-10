@@ -77,7 +77,8 @@ def _error_detail(response: httpx.Response) -> str:
 
 
 def is_git_sha(value: Any) -> bool:
-    return isinstance(value, str) and bool(GIT_SHA_RE.match(value))
+    # fullmatch: with match(), "$" would also accept a trailing newline.
+    return isinstance(value, str) and GIT_SHA_RE.fullmatch(value) is not None
 
 
 def _segment(value: str) -> str:
@@ -205,8 +206,14 @@ class GitHubService:
 
         # isfile, not exists: a Docker bind mount of a missing host file appears as a directory.
         if settings.GITHUB_PRIVATE_KEY_PATH and os.path.isfile(settings.GITHUB_PRIVATE_KEY_PATH):
-            with open(settings.GITHUB_PRIVATE_KEY_PATH, "r", encoding="utf-8") as f:
-                return f.read()
+            try:
+                with open(settings.GITHUB_PRIVATE_KEY_PATH, "r", encoding="utf-8") as f:
+                    return f.read()
+            except OSError as exc:  # e.g. a 0600 host file mounted into a non-root container
+                raise GitHubServiceError(
+                    f"The GitHub App private key file exists but cannot be read ({type(exc).__name__}); "
+                    "make it readable by the user the API and worker run as."
+                ) from exc
 
         return None
 

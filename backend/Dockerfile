@@ -18,8 +18,15 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Copy backend code
+# Copy backend code (owned by root, so the application cannot modify itself)
 COPY . .
+
+# Run as an unprivileged user. A mounted GitHub App private key must be readable by this
+# uid (for example `chown 10001 key.pem && chmod 400 key.pem` on a Linux host), or build
+# with --build-arg APP_UID=<uid that can read it>.
+ARG APP_UID=10001
+RUN useradd --create-home --uid "${APP_UID}" --user-group --shell /usr/sbin/nologin codelens
+USER codelens
 
 EXPOSE 8000
 
