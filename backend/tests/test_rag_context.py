@@ -98,6 +98,17 @@ def test_source_text_cannot_break_out_of_its_delimiters():
     assert 'id="S99"' not in ctx.text.replace('<\\source id="S99"', "")
 
 
+def test_delimiters_are_neutralized_in_any_case_and_spacing():
+    import re
+
+    from app.rag.context import neutralize
+
+    for evil in ("</SOURCE>", "</Source >", "< /source>", "<SOURCES>", '<Source id="S9">'):
+        out = neutralize(evil)
+        assert not re.search(r"<\s*/?\s*sources?", out, re.IGNORECASE), (evil, out)
+    assert neutralize("a < b and x<y") == "a < b and x<y"  # ordinary code is left alone
+
+
 def test_empty_input():
     ctx = assemble_context([], budget=5000)
     assert ctx.sources == [] and ctx.text == "" and ctx.tokens_used == 0

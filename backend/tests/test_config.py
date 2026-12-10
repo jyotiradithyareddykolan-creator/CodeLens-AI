@@ -8,6 +8,13 @@ SAFE_PRODUCTION = {
     "SECRET_KEY": "x" * 48,
     "DEBUG": False,
     "GITHUB_WEBHOOK_SECRET": "webhook-secret",
+    "GITHUB_APP_ID": "12345",
+    "GITHUB_CLIENT_ID": "Iv1.client",
+    "GITHUB_CLIENT_SECRET": "client-secret-value",
+    "GITHUB_PRIVATE_KEY_PATH": "/run/secrets/github-app.pem",
+    "FRONTEND_URL": "https://codelens.example.test",
+    "BACKEND_URL": "https://codelens.example.test",
+    "BACKEND_CORS_ORIGINS": ["https://codelens.example.test"],
 }
 
 
@@ -42,6 +49,13 @@ def test_safe_production_configuration_is_accepted():
         {"DEBUG": True},
         {"DATABASE_ECHO": True},
         {"GITHUB_WEBHOOK_SECRET": None},
+        {"GITHUB_APP_ID": None},
+        {"GITHUB_CLIENT_SECRET": None},
+        {"GITHUB_PRIVATE_KEY_PATH": None},
+        {"FRONTEND_URL": "http://codelens.example.test"},
+        {"BACKEND_URL": "http://codelens.example.test"},
+        {"BACKEND_CORS_ORIGINS": ["http://localhost:5173"]},
+        {"BACKEND_CORS_ORIGINS": ["*"]},
     ],
 )
 def test_unsafe_production_configuration_is_rejected(override):
@@ -51,5 +65,5 @@ def test_unsafe_production_configuration_is_rejected(override):
     message = str(exc.value)
     assert "Unsafe production configuration" in message
     assert "input_value" not in message
-    assert "webhook-secret" not in message
+    assert "webhook-secret" not in message and "client-secret-value" not in message
     assert "x" * 48 not in message

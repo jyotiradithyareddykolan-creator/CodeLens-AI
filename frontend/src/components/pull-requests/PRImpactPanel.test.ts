@@ -24,3 +24,14 @@ describe('graphFreshnessNotes', () => {
     expect(graphFreshnessNotes({ ...base, confidence: 'stale' })).toEqual(['some files indexed at another version']);
   });
 });
+
+describe('dependencyLink', () => {
+  it('keeps repository-controlled paths inside the query string (no open redirect)', async () => {
+    const { dependencyLink } = await import('./PRImpactPanel');
+    for (const hostile of ['/\evil.example', '//evil.example/x', 'https://evil.example', '\t/\evil']) {
+      const link = dependencyLink('repo-1', hostile, 'fn');
+      expect(link.startsWith('/impact?')).toBe(true);
+      expect(new URLSearchParams(link.slice('/impact?'.length)).get('path')).toBe(hostile);
+    }
+  });
+});

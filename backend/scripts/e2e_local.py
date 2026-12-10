@@ -222,7 +222,7 @@ async def wait_for_job(client, headers, repo_id, timeout=300):
 async def scenario(remote: FakeRemote, commit_files: list, expected_deleted: int) -> dict:
     import httpx
 
-    from app.core.security import create_access_token
+    from app.services.session_service import issue_session
     from app.database.session import AsyncSessionLocal
     from app.main import app
     from app.models import GitHubInstallation, Repository, User
@@ -238,8 +238,8 @@ async def scenario(remote: FakeRemote, commit_files: list, expected_deleted: int
                           full_name="e2e-org/codelens", default_branch="main")
         s.add(repo)
         await s.commit()
-        repo_id, user_id = repo.id, user.id
-    headers = {"Authorization": f"Bearer {create_access_token(str(user_id))}"}
+        repo_id = repo.id
+        headers = {"Authorization": f"Bearer {await issue_session(s, user)}"}
     report = {}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://e2e") as client:

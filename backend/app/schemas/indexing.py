@@ -19,7 +19,7 @@ class StartIndexingRequest(BaseModel):
     def _valid_ref(cls, value: Optional[str]) -> Optional[str]:
         if value is None or value == "":
             return None
-        if not _REF.match(value) or ".." in value or value.endswith((".lock", "/", ".")) or "//" in value:
+        if not _REF.fullmatch(value) or ".." in value or value.endswith((".lock", "/", ".")) or "//" in value:
             raise ValueError("ref must be a branch name")
         return value
 

@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AUTH_CHANGED_EVENT, authApi, sessionToken } from '../services/api';
+import { AUTH_CHANGED_EVENT, authApi } from '../services/api';
 
 export const AUTH_QUERY_KEY = ['auth', 'me'];
 
-/** Current session state. Re-evaluates when the token is set or cleared. */
+/** Current session state (from the HttpOnly session cookie, via /auth/me). Re-evaluates on sign-in, sign-out or expiry. */
 export function useAuth() {
   const queryClient = useQueryClient();
 
@@ -21,16 +21,14 @@ export function useAuth() {
   const query = useQuery({
     queryKey: AUTH_QUERY_KEY,
     queryFn: authApi.getMe,
-    enabled: Boolean(sessionToken.get()),
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
 
-  const hasToken = Boolean(sessionToken.get());
   return {
     user: query.data?.authenticated ? query.data.user : null,
-    isAuthenticated: hasToken && Boolean(query.data?.authenticated),
-    isLoading: hasToken && query.isLoading,
+    isAuthenticated: Boolean(query.data?.authenticated),
+    isLoading: query.isLoading,
   };
 }
 

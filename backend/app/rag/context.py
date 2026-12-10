@@ -14,6 +14,7 @@
   rendered text never exceeds the budget.
 """
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
@@ -81,9 +82,13 @@ def _attr(value: object) -> str:
     return str(value).replace('"', "'").replace("<", "(").replace(">", ")").replace("\n", " ")
 
 
+_DELIMITER = re.compile(r"<(\s*/?)(\s*sources?)", re.IGNORECASE)
+
+
 def neutralize(text: str) -> str:
-    """Stop repository text from closing or opening our delimiter tags."""
-    return text.replace("</source", "<\\/source").replace("<source", "<\\source")
+    """Stop repository text from closing or opening our delimiter tags, in any letter case
+    and with stray whitespace (``</SOURCE>``, ``< /source>``)."""
+    return _DELIMITER.sub(lambda m: "<\\" + m.group(1) + m.group(2), text)
 
 
 def render_source(source: ContextSource, context_header: Optional[str] = None) -> str:

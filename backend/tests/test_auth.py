@@ -120,22 +120,26 @@ async def test_callback_rejects_missing_or_mismatched_state(
 
 
 @pytest.mark.asyncio
-async def test_callback_creates_user_links_installations_and_returns_token_in_fragment(
+async def test_callback_creates_user_links_installations_and_sets_an_httponly_session_cookie(
     client: AsyncClient, db_session: AsyncSession, oauth_settings, mock_github
 ):
     resp = await callback(client)
     assert resp.status_code == 302
-    frag = fragment(resp)
-    assert "token" in frag and "error" not in frag
-    # Token is only in the fragment, never in the query string.
-    assert "token=" not in urlparse(resp.headers["location"]).query
+    assert fragment(resp) == {"status": "signed_in"}
+    # The session token never appears in the redirect URL (query or fragment).
+    assert "token" not in resp.headers["location"]
+    cookies = resp.headers.get_list("set-cookie")
     # State cookie is cleared.
-    assert 'codelens_oauth_state=""' in resp.headers["set-cookie"] or "Max-Age=0" in resp.headers["set-cookie"]
+    assert any(c.startswith("codelens_oauth_state=") and ('=""' in c or "Max-Age=0" in c) for c in cookies)
+    session_cookie = next(c for c in cookies if c.startswith("codelens_session="))
+    assert "HttpOnly" in session_cookie and "samesite=lax" in session_cookie.lower() and "Path=/" in session_cookie
+    token = session_cookie.split(";", 1)[0].split("=", 1)[1]
 
     user = (await db_session.execute(select(User).where(User.github_id == 4242))).scalar_one()
     assert user.username == "octo-dev"
     assert user.encrypted_access_token is None  # the GitHub user token is not stored
-    assert decode_access_token(frag["token"])["sub"] == str(user.id)
+    payload = decode_access_token(token)
+    assert payload["sub"] == str(user.id) and payload.get("jti")
 
     installations = (
         await db_session.execute(select(GitHubInstallation).order_by(GitHubInstallation.installation_id))
@@ -145,12 +149,12 @@ async def test_callback_creates_user_links_installations_and_returns_token_in_fr
         (9002, "Organization", user.id),
     ]
 
-    # The session token works against the API.
-    me = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {frag['token']}"})
+    # The cookie authenticates the browser's requests.
+    client.cookies.clear()
+    cookie = {"codelens_session": token}
+    me = await client.get("/api/auth/me", cookies=cookie)
     assert me.json()["authenticated"] is True
-    listing = await client.get(
-        "/api/github/installations", headers={"Authorization": f"Bearer {frag['token']}"}
-    )
+    listing = await client.get("/api/github/installations", cookies=cookie)
     assert [i["installation_id"] for i in listing.json()["installations"]] == [9001, 9002]
 
 
@@ -167,7 +171,7 @@ async def test_callback_does_not_steal_installation_linked_to_another_user(
     await db_session.commit()
 
     resp = await callback(client)
-    assert "token" in fragment(resp)
+    assert fragment(resp) == {"status": "signed_in"} and "codelens_session=" in resp.headers["set-cookie"]
     owner_id = (
         await db_session.execute(
             select(GitHubInstallation.user_id).where(GitHubInstallation.installation_id == 9002)
@@ -182,7 +186,7 @@ async def test_installation_listing_failure_does_not_block_sign_in(
 ):
     mock_github["installations_status"] = 403
     resp = await callback(client)
-    assert "token" in fragment(resp)
+    assert fragment(resp) == {"status": "signed_in"} and "codelens_session=" in resp.headers["set-cookie"]
     assert (await db_session.execute(select(GitHubInstallation))).scalars().all() == []
 
 
@@ -208,7 +212,7 @@ async def test_callback_handles_failed_code_exchange_and_denied_access(
 async def test_inactive_user_cannot_sign_in_or_use_token(
     client: AsyncClient, db_session: AsyncSession, oauth_settings, mock_github
 ):
-    from app.core.security import create_access_token
+    from app.services.session_service import issue_session
 
     user = User(github_id=4242, username="octo-dev", is_active=False)
     db_session.add(user)
@@ -217,5 +221,13 @@ async def test_inactive_user_cannot_sign_in_or_use_token(
     resp = await callback(client)
     assert fragment(resp) == {"error": "account_disabled"}
 
-    headers = {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}"}
+    # Even a live session stops working once the account is disabled.
+    user_id = user.id
+    user.is_active = True
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {await issue_session(db_session, user)}"}
+    assert (await client.get("/api/repositories", headers=headers)).status_code == 200
+    user = await db_session.get(User, user_id)
+    user.is_active = False
+    await db_session.commit()
     assert (await client.get("/api/repositories", headers=headers)).status_code == 401

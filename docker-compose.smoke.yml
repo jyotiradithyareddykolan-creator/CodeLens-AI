@@ -65,4 +65,4 @@ services:
     container_name: codelens_smoke_frontend
     restart: "no"
     ports: !override
-      - "55173:80"
+      - "55173:8080"

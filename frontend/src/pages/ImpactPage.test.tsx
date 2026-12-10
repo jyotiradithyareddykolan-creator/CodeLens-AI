@@ -22,7 +22,6 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({
   AUTH_CHANGED_EVENT: 'codelens:auth-changed',
-  sessionToken: { get: () => 'token', set: vi.fn(), clear: vi.fn() },
   apiErrorMessage: (e: unknown, fallback = 'Something went wrong.') => (e instanceof Error ? e.message : fallback),
   authApi: { getMe: api.getMe, getLoginUrl: vi.fn(), logout: vi.fn() },
   repositoryApi: { getRepositories: api.getRepositories },

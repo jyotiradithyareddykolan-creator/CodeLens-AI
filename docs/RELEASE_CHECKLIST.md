@@ -40,7 +40,7 @@ throw-away container). `codelens_ai` and `codelens_validate` were not touched.
 | Performance | Measured, in-process, on one machine with synthetic repositories (220 files / 1,239 chunks) and the 128-file Phase 7 fixture. Gemini and GitHub latency are excluded. Large monorepos were not measured |
 | Frontend usability and accessibility | Loading, error, empty, stale and signed-out states have component tests. Icon-only buttons were checked for accessible names. No screen-reader or full keyboard audit was done, and no cross-browser testing |
 | Docker build reliability | The backend build depends on PyPI. The first attempt failed with pip read timeouts ("No matching distribution found for xxhash>=3.5.0"); the retry succeeded after 29 minutes and 12 network retries. That was the network, not the code, but builds on slow networks may need retries or a package mirror |
-| Container hardening | Security headers were added. Containers run as root, and no Content-Security-Policy is set |
+| Container hardening | Security headers were added. **Post-Phase 8:** the containers run as non-root users, and a CSP is set (verified in the smoke stack); see `PRODUCTION_HARDENING.md` |
 
 ## Not verified
 
@@ -55,14 +55,20 @@ throw-away container). `codelens_ai` and `codelens_validate` were not touched.
 
 | Area | Why |
 |---|---|
-| Real GitHub App: sign-in, installation listing, repository fetch, webhooks from github.com | Needs the real App credentials, a public webhook URL and network access to GitHub; deliberately not used in Phase 8 |
-| Real Gemini: embeddings, chat generation, AI PR review | Needs a real API key and quota; deliberately not used in Phase 8. Model behaviour (citation accuracy, finding quality) cannot be verified with fakes |
+| Real GitHub App: sign-in, installation listing, repository fetch, webhooks from github.com | Not used in Phase 8. **Post-Phase 8:** App authentication and read-only permissions verified for real. Repositories, PRs and webhooks still need a designated test repository, the webhook secret and event subscriptions |
+| Real Gemini: embeddings, chat generation, AI PR review | Not used in Phase 8. **Post-Phase 8:** embeddings, hybrid search, grounded chat, a prompt-injection probe, an invalid key and a timeout verified on synthetic code. AI PR review against the real model and answer quality on real repositories remain unverified |
 
 ## Before a production release
 
 1. Run the real GitHub App and Gemini checks manually against a staging deployment.
 2. Set `ENVIRONMENT=production`, a strong `SECRET_KEY`, `GITHUB_WEBHOOK_SECRET`, and
    exact `BACKEND_CORS_ORIGINS`.
-3. Put TLS in front of nginx and the API, and consider a Content-Security-Policy and
-   non-root containers.
+3. Put TLS in front of nginx and the API. (CSP and non-root containers were added
+   post-Phase 8.)
 4. Back up the production database before `alembic upgrade head`.
+
+---
+
+The post-Phase 8 hardening pass (sessions, CSRF, CSP, non-root containers, production
+configuration, real-service validation) is recorded in
+[`PRODUCTION_HARDENING.md`](PRODUCTION_HARDENING.md).

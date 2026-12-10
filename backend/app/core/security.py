@@ -10,9 +10,13 @@ ALGORITHM = "HS256"
 
 
 def create_access_token(
-    subject: Union[str, Any], expires_delta: Optional[timedelta] = None
+    subject: Union[str, Any], expires_delta: Optional[timedelta] = None, session_id: Optional[str] = None
 ) -> str:
-    """Creates a signed JWT session token for authenticated CodeLens users."""
+    """Creates a signed JWT session token for authenticated CodeLens users.
+
+    Only tokens carrying the ``jti`` of a live ``auth_sessions`` row authenticate; use
+    ``app.services.session_service.issue_session`` rather than calling this directly.
+    """
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
@@ -20,6 +24,8 @@ def create_access_token(
             minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
         )
     to_encode = {"exp": expire, "sub": str(subject), "iat": datetime.now(timezone.utc)}
+    if session_id is not None:
+        to_encode["jti"] = str(session_id)
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
