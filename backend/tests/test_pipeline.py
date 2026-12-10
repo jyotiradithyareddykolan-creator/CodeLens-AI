@@ -89,6 +89,8 @@ class FakeGitHub:
         self.blobs = {}
         self.fail_tree = []  # exceptions raised by get_tree before succeeding
         self.on_tree = None
+        self.compares = []
+        self.renames = {}  # {(base, head): [(old_path, new_path)]}
         for files in commits.values():
             for content in files.values():
                 self.blobs[git_sha(content.encode())] = content.encode()
@@ -114,6 +116,27 @@ class FakeGitHub:
     async def get_blob(self, inst, owner, repo, sha):
         self.blob_fetches.append(sha)
         return self.blobs[sha]
+
+    async def compare_commits(self, inst, owner, repo, base, head):
+        """GitHub-like comparison; renames are reported where configured in ``renames``."""
+        from app.services.github_service import GitHubNotFoundError
+
+        self.compares.append((base, head))
+        if base not in self.commits or head not in self.commits:
+            raise GitHubNotFoundError("Commits not found")
+        old, new = self.commits[base], self.commits[head]
+        renamed = dict(self.renames.get((base, head), []))
+        files = [{"filename": n, "previous_filename": o, "status": "renamed"} for o, n in renamed.items()]
+        for path in sorted(set(old) | set(new)):
+            if path in renamed or path in renamed.values():
+                continue
+            if path not in old:
+                files.append({"filename": path, "status": "added"})
+            elif path not in new:
+                files.append({"filename": path, "status": "removed"})
+            elif old[path] != new[path]:
+                files.append({"filename": path, "status": "modified"})
+        return {"status": "ahead", "files": files}
 
 
 class FakeGemini:
@@ -457,18 +480,23 @@ def test_index_task_returns_result(monkeypatch):
 
     monkeypatch.setattr(tasks, "run_index_job", fake_run)
     result = tasks.index_repository.apply(args=["abc"]).get()
-    assert result == {"job_id": "abc", "status": "succeeded", "message": None}
+    assert result == {"job_id": "abc", "status": "succeeded", "message": None, "successor_job_id": None}
 
 
 @pytest.mark.asyncio
-async def test_push_reindex_creates_pinned_job_or_reports_busy(db_session, session_factory):
+async def test_push_reindex_creates_pinned_job_or_consolidates(db_session, session_factory):
     repo = await setup_repo(db_session)
     first = await tasks.request_push_reindex(str(repo.id), C1, session_factory=session_factory)
     assert first["status"] == "created"
     job = await job_row(session_factory, uuid.UUID(first["job_id"]))
     assert (job.trigger, job.commit_sha) == ("push", C1)
     assert (await tasks.request_push_reindex(str(repo.id), C1, session_factory=session_factory))["status"] == "skipped"
-    assert (await tasks.request_push_reindex(str(repo.id), C2, session_factory=session_factory))["status"] == "busy"
+    # A newer push while the job is still queued re-pins it: one run for both pushes.
+    second = await tasks.request_push_reindex(str(repo.id), C2, session_factory=session_factory)
+    assert second == {"status": "consolidated", "job_id": first["job_id"]}
+    assert (await job_row(session_factory, uuid.UUID(first["job_id"]))).commit_sha == C2
+    async with session_factory() as s:
+        assert (await s.get(Repository, repo.id)).target_commit_sha == C2
     missing = await tasks.request_push_reindex(str(uuid.uuid4()), C2, session_factory=session_factory)
     assert missing["status"] == "skipped"
 
@@ -513,7 +541,7 @@ async def test_unchanged_excluded_files_are_not_downloaded_again(db_session, ses
 
 
 @pytest.mark.asyncio
-async def test_temporary_download_failure_keeps_the_previous_version(db_session, session_factory):
+async def _flaky_download_setup(db_session, session_factory):
     from app.services.github_service import GitHubServiceError
 
     repo = await setup_repo(db_session)
@@ -532,11 +560,41 @@ async def test_temporary_download_failure_keeps_the_previous_version(db_session,
         return await real_get_blob(inst, owner, name, sha)
 
     github.get_blob = flaky
-    job_id = await queue(db_session, repo)
-    await pipeline.run(job_id)
-    job = await job_row(session_factory, job_id)
-    assert job.status == "succeeded" and job.files_failed == 1
+    return repo, github, pipeline, real_get_blob
+
+
+async def _x_ts(session_factory):
     async with session_factory() as s:
-        content = (await s.execute(select(CodeChunk.content).join(IndexedFile).where(
-            IndexedFile.file_path == "web/x.ts"))).scalar_one()
-    assert content == "export const x = 1;\n"  # previous version kept, retried next run
+        return (await s.execute(select(CodeChunk.content).join(IndexedFile).where(
+            IndexedFile.file_path == "web/x.ts"))).scalars().all()
+
+
+@pytest.mark.asyncio
+async def test_download_failure_retries_without_publishing_mixed_content(db_session, session_factory):
+    """Phase 7: publishing x.ts's old content under C2 would mix commits, so the job retries."""
+    repo, github, pipeline, real_get_blob = await _flaky_download_setup(db_session, session_factory)
+    job_id = await queue(db_session, repo)
+    outcome = await pipeline.run(job_id)
+    assert outcome.status == "retry"
+    async with session_factory() as s:
+        assert (await s.get(Repository, repo.id)).last_indexed_commit == C1  # last good snapshot kept
+    assert await _x_ts(session_factory) == ["export const x = 1;\n"]
+    github.get_blob = real_get_blob  # GitHub recovers
+    assert (await pipeline.run(job_id)).status == "succeeded"
+    assert await _x_ts(session_factory) == ["export const x = 5;\n"]
+
+
+@pytest.mark.asyncio
+async def test_persistent_download_failure_excludes_the_file_instead_of_keeping_it_stale(
+        db_session, session_factory, monkeypatch):
+    monkeypatch.setattr(settings, "INDEX_MAX_ATTEMPTS", 1)
+    repo, github, pipeline, _ = await _flaky_download_setup(db_session, session_factory)
+    job_id = await queue(db_session, repo)
+    assert (await pipeline.run(job_id)).status == "succeeded"
+    job = await job_row(session_factory, job_id)
+    assert job.files_failed == 1 and job.stats["files_failed"] == 1
+    assert await _x_ts(session_factory) == []  # no chunks from C1 under the C2 snapshot
+    async with session_factory() as s:
+        row = (await s.execute(select(IndexedFile).where(IndexedFile.file_path == "web/x.ts"))).scalar_one()
+        assert row.skip_reason == "fetch_failed"
+        assert (await s.get(Repository, repo.id)).last_indexed_commit == C2

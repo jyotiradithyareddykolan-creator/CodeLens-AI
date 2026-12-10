@@ -8,6 +8,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 from sqlalchemy import text
 
+# Live PostgreSQL tests are destructive (schemas are rebuilt, tables truncated): refuse
+# any database whose name does not end in "_test" (never the dev or validation DB).
+_pg_url = os.environ.get("CODELENS_TEST_POSTGRES_URL")
+if _pg_url:
+    from urllib.parse import urlsplit
+
+    _pg_db = urlsplit(_pg_url.replace("+psycopg", "").replace("+asyncpg", "")).path.lstrip("/")
+    if not _pg_db.endswith("_test"):
+        raise pytest.UsageError(
+            f"CODELENS_TEST_POSTGRES_URL points at database {_pg_db!r}; live tests only run against a "
+            "disposable database whose name ends in '_test'.")
+
 # Set environment before loading application
 os.environ["ENVIRONMENT"] = "testing"
 os.environ["DEBUG"] = "False"

@@ -82,11 +82,20 @@ def index_repository(self, job_id: str) -> dict:
         raise self.retry(countdown=30)
     if outcome.status == "retry":
         raise self.retry(countdown=int(outcome.retry_after or 60))
-    return {"job_id": job_id, "status": outcome.status, "message": outcome.message}
+    return {"job_id": job_id, "status": outcome.status, "message": outcome.message,
+            "successor_job_id": outcome.successor_job_id}
 
 
-async def request_push_reindex(repository_id: str, commit_sha: Optional[str], session_factory=None) -> dict:
-    """Create a push-triggered job pinned to ``commit_sha`` unless one is active."""
+async def request_push_reindex(repository_id: str, commit_sha: Optional[str], session_factory=None,
+                               ref: Optional[str] = None) -> dict:
+    """Make ``commit_sha`` the repository's indexing target.
+
+    * already published -> skipped
+    * no active job -> a new job pinned to the commit (``created``)
+    * a queued job -> re-pinned to this commit: several pushes become one run (``consolidated``)
+    * a running job -> it is superseded at its next checkpoint and queues the successor
+      itself; ``busy`` makes the Celery task check again later in case that worker died.
+    """
     from app.indexing.jobs import active_job, request_indexing
     from app.models import Repository
 
@@ -103,19 +112,23 @@ async def request_push_reindex(repository_id: str, commit_sha: Optional[str], se
             current = await active_job(s, repo.id)
             if current is not None and commit_sha and current.commit_sha == commit_sha:
                 return {"status": "skipped", "reason": "already_queued", "job_id": str(current.id)}
-            job, created = await request_indexing(s, repo, trigger="push", commit_sha=commit_sha)
-            if not created:
-                return {"status": "busy", "job_id": str(job.id)}
-            return {"status": "created", "job_id": str(job.id)}
+            job, created = await request_indexing(s, repo, trigger="push", commit_sha=commit_sha,
+                                                  requested_ref=ref)
+            if created:
+                return {"status": "created", "job_id": str(job.id)}
+            if job.status == "queued" and job.commit_sha == commit_sha:
+                return {"status": "consolidated", "job_id": str(job.id)}
+            return {"status": "busy", "job_id": str(job.id)}
     finally:
         if engine is not None:
             await engine.dispose()
 
 
 @celery_app.task(bind=True, name=INCREMENTAL_REINDEX_TASK_NAME, max_retries=PUSH_MAX_RETRIES)
-def incremental_reindex(self, repository_id: str, commit_sha: Optional[str] = None) -> dict:
+def incremental_reindex(self, repository_id: str, commit_sha: Optional[str] = None,
+                        ref: Optional[str] = None) -> dict:
     """Push webhook: re-index only files whose blobs changed since the last snapshot."""
-    result = asyncio.run(request_push_reindex(repository_id, commit_sha))
+    result = asyncio.run(request_push_reindex(repository_id, commit_sha, ref=ref))
     if result["status"] == "busy":
         # Another job is running; index this commit once it finishes.
         raise self.retry(countdown=PUSH_RETRY_SECONDS)

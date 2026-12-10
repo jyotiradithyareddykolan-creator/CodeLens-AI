@@ -226,6 +226,9 @@ class Settings(BaseSettings):
     INDEX_MAX_ATTEMPTS: int = 5  # automatic retries for rate limits / transient failures
     INDEX_STALE_JOB_MINUTES: int = 30  # active job without progress for this long is abandoned
     INDEX_FETCH_CONCURRENCY: int = 8  # parallel blob downloads per job
+    # Worker lease on a running job; renewed with every progress update. An expired lease
+    # lets a redelivered task take the job over, and fences the old worker out.
+    INDEX_LEASE_SECONDS: int = 600
 
     # Processing Limits
     MAX_FILE_SIZE_BYTES: int = 1024 * 1024  # 1 MB

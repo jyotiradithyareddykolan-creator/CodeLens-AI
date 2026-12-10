@@ -278,6 +278,24 @@ async def _graph_evidence(deps: AnalysisDeps, changes: PRChanges) -> GraphEviden
         return unavailable("The dependency graph could not be read.")
 
 
+def _graph_note(deps, graph: GraphEvidence) -> Optional[str]:
+    """Freshness of the graph evidence, in words (never presented as current when it is not)."""
+    if not deps.repo_indexed:
+        return None
+    if not graph.used:
+        return f"Dependency graph not used ({graph.reason}); impact estimated from imports only."
+    notes = []
+    if graph.graph_behind_index:
+        notes.append("The dependency graph is older than the indexed snapshot; relationships may be outdated.")
+    if graph.stale_files:
+        notes.append(f"{len(graph.stale_files)} changed file(s) differ between the indexed commit and the PR base; "
+                     "graph evidence for them may be outdated.")
+    if graph.indexing_pending:
+        notes.append("Indexing of a newer commit is pending; this analysis used the last published snapshot "
+                     f"({(graph.index_commit or 'unknown')[:12]}).")
+    return " ".join(notes) or None
+
+
 def _graph_rows(graph: GraphEvidence, breaking_symbols: set) -> List[Dict[str, Any]]:
     """Frozen per-analysis snapshot of the graph relationships behind the report."""
     rows: List[Dict[str, Any]] = []
@@ -481,8 +499,7 @@ async def static_checks(state: AnalysisState) -> Dict[str, Any]:
         "breaking_change": {"status": "completed", "method": "deterministic", "items": len(breaking_items)},
         "regression": {"status": "completed", "method": "deterministic",
                        "source": "dependency_graph" if graph.used else "imports",
-                       "note": None if not deps.repo_indexed or graph.used else
-                       f"Dependency graph not used ({graph.reason}); impact estimated from imports only.",
+                       "note": _graph_note(deps, graph),
                        **({} if deps.repo_indexed else {"note": "repository not indexed: importers unknown"})},
     }
     return {"static_findings": findings, "breaking_items": breaking_items,

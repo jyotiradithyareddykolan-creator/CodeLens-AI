@@ -3,6 +3,12 @@
 At most one job per repository can be ``queued`` or ``running`` (enforced by a
 partial unique index). A job whose worker stopped reporting progress for
 ``INDEX_STALE_JOB_MINUTES`` is marked failed so a new job can start.
+
+Phase 7: a request pinned to a commit (push webhook) records the repository's
+*target* commit. A queued job is re-pinned to the newer commit (several pushes are
+consolidated into one run); a running job notices the newer target at its next
+checkpoint and hands over to a successor instead of publishing a stale snapshot.
+Running jobs hold a lease (see ``IndexingPipeline``).
 """
 
 import logging
@@ -36,6 +42,19 @@ def _aware(value: Optional[datetime]) -> Optional[datetime]:
     return value
 
 
+def new_lease_token() -> str:
+    return uuid.uuid4().hex
+
+
+def lease_expiry(now: Optional[datetime] = None) -> datetime:
+    return (now or utcnow()) + timedelta(seconds=settings.INDEX_LEASE_SECONDS)
+
+
+def lease_expired(job: IndexingJob, now: Optional[datetime] = None) -> bool:
+    expires = _aware(job.lease_expires_at)
+    return job.status == "running" and expires is not None and expires < (now or utcnow())
+
+
 def is_stale(job: IndexingJob, now: Optional[datetime] = None) -> bool:
     now = now or utcnow()
     last = _aware(job.heartbeat_at) or _aware(job.updated_at) or _aware(job.created_at)
@@ -51,10 +70,13 @@ async def active_job(db: AsyncSession, repository_id: uuid.UUID) -> Optional[Ind
     )).scalar_one_or_none()
 
 
-async def latest_job(db: AsyncSession, repository_id: uuid.UUID) -> Optional[IndexingJob]:
+async def latest_job(db: AsyncSession, repository_id: uuid.UUID,
+                     status: Optional[str] = None) -> Optional[IndexingJob]:
+    statement = select(IndexingJob).where(IndexingJob.repository_id == repository_id)
+    if status:
+        statement = statement.where(IndexingJob.status == status)
     return (await db.execute(
-        select(IndexingJob).where(IndexingJob.repository_id == repository_id)
-        .order_by(IndexingJob.created_at.desc()).limit(1)
+        statement.order_by(IndexingJob.created_at.desc(), IndexingJob.id.desc()).limit(1)
     )).scalar_one_or_none()
 
 
@@ -72,13 +94,27 @@ async def request_indexing(
     Returns ``(job, created)``.
     """
     await db.refresh(repo)  # base commit / status must reflect other sessions' updates
+    now = utcnow()
+    if commit_sha:
+        # The newest requested commit is the target; an older in-flight job is superseded.
+        repo.target_commit_sha = commit_sha
+        repo.target_ref = requested_ref
+        repo.target_requested_at = now
     existing = await active_job(db, repo.id)
     if existing is not None:
         if not is_stale(existing):
+            if (commit_sha and existing.status == "queued" and existing.commit_sha
+                    and existing.commit_sha != commit_sha and not existing.force_full):
+                # Not started yet: consolidate into one run at the newest commit.
+                existing.commit_sha = commit_sha
+                existing.requested_ref = requested_ref or existing.requested_ref
+                existing.updated_at = now
+            await db.commit()
             return existing, False
         existing.status = "failed"
         existing.error_message = "Indexing worker stopped responding; the job was abandoned."
-        existing.finished_at = utcnow()
+        existing.finished_at = now
+        existing.lease_token = None  # fences the old worker out
         await db.flush()
 
     job = IndexingJob(
@@ -96,6 +132,10 @@ async def request_indexing(
         existing = await active_job(db, repo.id)
         if existing is None:
             raise
+        if commit_sha:  # still record the newer target (the rollback discarded it)
+            await db.refresh(repo)
+            repo.target_commit_sha, repo.target_ref, repo.target_requested_at = commit_sha, requested_ref, now
+            await db.commit()
         return existing, False
     await db.refresh(job)
     return job, True

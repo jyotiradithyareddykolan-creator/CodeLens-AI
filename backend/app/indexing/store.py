@@ -7,6 +7,8 @@ to a new commit inside the caller's transaction:
 * new/changed files (different blob SHA) have their rows replaced;
 * unchanged files keep their rows; only ``commit_sha`` is advanced;
 * dependency targets are re-resolved against the new set of paths;
+* renamed files with identical content are *moved*: their rows keep their IDs and only
+  path-dependent data changes (Phase 7);
 * embeddings no longer referenced by any chunk are removed.
 
 Either the whole snapshot is applied or (on rollback) the previous snapshot stays
@@ -16,6 +18,7 @@ every API batch, so interrupted jobs and unchanged chunks are never re-embedded.
 
 import logging
 import math
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -24,7 +27,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from sqlalchemy import Float, and_, bindparam, delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.graph.build import export_map_for, graph_rows, update_graph
+from app.graph.build import RESOLVER_VERSION, export_map_for, graph_rows, update_graph
 from app.indexing.chunking import Chunk
 from app.indexing.dependencies import PathIndex, resolve_import
 from app.indexing.parsing import ParseResult
@@ -77,6 +80,14 @@ class SkippedFile:
     reason: str
 
 
+@dataclass(frozen=True)
+class FileMove:
+    """A renamed file whose content is unchanged: rows are moved, not rebuilt."""
+
+    old_path: str
+    new_path: str
+
+
 @dataclass
 class SnapshotResult:
     files_total: int
@@ -84,6 +95,10 @@ class SnapshotResult:
     files_upserted: int
     files_deleted: int
     embeddings_removed: int
+    files_moved: int = 0
+    chunks_created: int = 0
+    graph_rows_created: int = 0
+    graph: Optional[dict] = None  # update_graph statistics (None when the graph was untouched)
 
 
 @dataclass
@@ -111,18 +126,34 @@ async def load_file_hashes(session: AsyncSession, repository_id: uuid.UUID) -> D
     return {path: blob for path, blob in rows.all()}
 
 
+async def load_snapshot_files(session: AsyncSession, repository_id: uuid.UUID) -> List[tuple]:
+    """``(path, blob_sha, language, skip_reason, index_version)`` of the published snapshot."""
+    rows = await session.execute(
+        select(IndexedFile.file_path, IndexedFile.file_hash, IndexedFile.language, IndexedFile.skip_reason,
+               IndexedFile.index_version)
+        .where(IndexedFile.repository_id == repository_id).order_by(IndexedFile.file_path)
+    )
+    return [tuple(r) for r in rows.all()]
+
+
 async def existing_embedding_keys(session: AsyncSession, repository_id: uuid.UUID,
-                                  keys: Iterable[str]) -> Set[str]:
+                                  keys: Iterable[str], *, model: Optional[str] = None,
+                                  dimensions: Optional[int] = None) -> Set[str]:
+    """Stored embedding keys of this repository. Keys already encode the model and
+    dimensions; ``model``/``dimensions`` additionally reject rows written with a different
+    configuration (defence in depth: such a vector is never reused)."""
     wanted = sorted(set(keys))
     found: Set[str] = set()
     for batch in _batched(wanted, _KEY_BATCH):
-        rows = await session.execute(
-            select(ChunkEmbedding.embedding_key).where(
-                ChunkEmbedding.repository_id == repository_id,
-                ChunkEmbedding.embedding_key.in_(batch),
-            )
+        statement = select(ChunkEmbedding.embedding_key).where(
+            ChunkEmbedding.repository_id == repository_id,
+            ChunkEmbedding.embedding_key.in_(batch),
         )
-        found.update(rows.scalars().all())
+        if model is not None:
+            statement = statement.where(ChunkEmbedding.model == model)
+        if dimensions is not None:
+            statement = statement.where(ChunkEmbedding.dimensions == dimensions)
+        found.update((await session.execute(statement)).scalars().all())
     return found
 
 
@@ -281,6 +312,16 @@ async def refresh_dependency_targets(session: AsyncSession, repository_id: uuid.
     return changed_importers
 
 
+async def lock_repository(session: AsyncSession, repository_id: uuid.UUID) -> Repository:
+    """Row lock serialising snapshot publication for one repository."""
+    repo = (
+        await session.execute(select(Repository).where(Repository.id == repository_id).with_for_update())
+    ).scalar_one_or_none()
+    if repo is None:
+        raise RepositoryGoneError("Repository no longer exists")
+    return repo
+
+
 async def apply_snapshot(
     session: AsyncSession,
     repository_id: uuid.UUID,
@@ -288,18 +329,41 @@ async def apply_snapshot(
     upserts: Sequence[FileIndexData],
     deleted_paths: Sequence[str],
     skipped: Sequence[SkippedFile] = (),
+    *,
+    moves: Sequence[FileMove] = (),
+    indexed_ref: Optional[str] = None,
+    index_version: Optional[int] = None,
 ) -> SnapshotResult:
     """Move the repository's index to ``commit_sha``. Does not commit."""
-    repo = (
-        await session.execute(select(Repository).where(Repository.id == repository_id).with_for_update())
-    ).scalar_one_or_none()
-    if repo is None:
-        raise RepositoryGoneError("Repository no longer exists")
+    repo = await lock_repository(session, repository_id)
+    previous_commit = repo.last_indexed_commit
 
     files = {
         f.file_path: f
         for f in (await session.execute(select(IndexedFile).where(IndexedFile.repository_id == repository_id))).scalars()
     }
+
+    # Renamed files with unchanged content keep their rows (and IDs): only the path and
+    # path-dependent data move. Their call sites are re-resolved below (touched paths).
+    moved_ids: List[uuid.UUID] = []
+    for move in moves:
+        record = files.pop(move.old_path, None)
+        if record is None or move.new_path in files:
+            raise ValueError(f"Invalid move {move.old_path} -> {move.new_path}")
+        record.file_path = move.new_path
+        record.is_test = is_test_path(move.new_path)
+        files[move.new_path] = record
+        moved_ids.append(record.id)
+    if moves:
+        await session.flush()
+        for move in moves:
+            record = files[move.new_path]
+            await session.execute(update(Dependency).where(Dependency.source_file_id == record.id)
+                                  .values(is_test_source=record.is_test))
+            # Edges that pointed at the old path now point at the new one (re-resolved below).
+            await session.execute(update(Dependency).where(Dependency.repository_id == repository_id,
+                                                           Dependency.target_path == move.old_path)
+                                  .values(target_path=move.new_path))
 
     removed_ids = [files[p].id for p in deleted_paths if p in files]
     # Names of symbols that may disappear (graph: unresolved sites to re-check).
@@ -333,6 +397,7 @@ async def apply_snapshot(
         record.skip_reason = None
         record.is_test = is_test_path(data.path)
         record.export_map = export_map_for(data.parse)
+        record.index_version = index_version
     for item in skipped:
         record = files.get(item.path)
         if record is None:
@@ -375,20 +440,33 @@ async def apply_snapshot(
     await session.execute(
         update(CodeChunk).where(CodeChunk.repository_id == repository_id).values(commit_sha=commit_sha)
     )
-    changed_importers = await refresh_dependency_targets(session, repository_id)
 
-    # Dependency graph for this snapshot (same transaction: never a mix of commits).
-    upsert_paths = {d.path for d in upserts}
-    current_paths = {p for p, f in files.items() if f.skip_reason is None and p not in set(deleted_paths)}
-    await update_graph(
-        session, repository_id, commit_sha,
-        touched_paths=upsert_paths | set(deleted_paths) | {s.path for s in skipped},
-        new_file_ids={files[p].id for p in upsert_paths},
-        importer_file_ids=changed_importers,
-        changed_names=changed_names,
-        all_files_parsed=bool(current_paths) and current_paths <= upsert_paths,
-        truncated_files=sum(1 for d in upserts if d.parse.calls_truncated),
-    )
+    content_changed = bool(upserts or removed_ids or skipped or moves)
+    graph_current = (repo.graph_commit_sha is not None and repo.graph_commit_sha == previous_commit
+                     and (repo.graph_stats or {}).get("resolver_version") == RESOLVER_VERSION)
+    graph_stats: Optional[dict] = None
+    if content_changed or not graph_current:
+        graph_started = time.perf_counter()
+        changed_importers = await refresh_dependency_targets(session, repository_id)
+        # Dependency graph for this snapshot (same transaction: never a mix of commits).
+        upsert_paths = {d.path for d in upserts}
+        current_paths = {p for p, f in files.items() if f.skip_reason is None and p not in set(deleted_paths)}
+        graph_stats = await update_graph(
+            session, repository_id, commit_sha,
+            touched_paths=(upsert_paths | set(deleted_paths) | {s.path for s in skipped}
+                           | {m.old_path for m in moves} | {m.new_path for m in moves}),
+            new_file_ids={files[p].id for p in upsert_paths} | set(moved_ids),
+            importer_file_ids=changed_importers,
+            changed_names=changed_names,
+            all_files_parsed=bool(current_paths) and current_paths <= upsert_paths,
+            truncated_files=sum(1 for d in upserts if d.parse.calls_truncated),
+        )
+        # Wall time of import re-resolution + graph update (reported, not stored on the repo).
+        graph_stats = {**(graph_stats or {}), "elapsed_ms": int((time.perf_counter() - graph_started) * 1000)}
+    else:
+        # Same content at a new commit: the resolved graph is identical, only its commit moves.
+        repo.graph_commit_sha = commit_sha
+        repo.graph_built_at = datetime.now(timezone.utc)
 
     referenced = select(CodeChunk.embedding_key).where(
         CodeChunk.repository_id == repository_id, CodeChunk.embedding_key.is_not(None)
@@ -412,10 +490,15 @@ async def apply_snapshot(
     repo.last_indexed_at = datetime.now(timezone.utc)
     repo.is_indexed = True
     repo.indexing_status = "indexed"
+    if indexed_ref:
+        repo.indexed_ref = indexed_ref[:255]
     await session.flush()
     return SnapshotResult(
         files_total=files_total, chunks_total=chunks_total, files_upserted=len(upserts),
-        files_deleted=len(removed_ids), embeddings_removed=removed.rowcount or 0,
+        files_deleted=len(removed_ids), embeddings_removed=removed.rowcount or 0, files_moved=len(moves),
+        chunks_created=len(new_rows["chunks"]),
+        graph_rows_created=sum(1 for r in new_rows["deps"] if r.get("relationship_type") != "IMPORTS"),
+        graph=graph_stats,
     )
 
 

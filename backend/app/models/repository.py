@@ -44,6 +44,12 @@ class Repository(Base, TimestampMixin):
     graph_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     graph_built_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     graph_stats: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # Phase 7: ref (branch) the published snapshot was indexed from, and the desired
+    # target. A newer target supersedes an in-flight job (it is never published stale).
+    indexed_ref: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    target_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    target_ref: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    target_requested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Relationships
     installation: Mapped["GitHubInstallation"] = relationship("GitHubInstallation", back_populates="repositories")
