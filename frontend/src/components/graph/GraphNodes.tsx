@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import { Box, Braces, FileCode2, FlaskConical, FolderTree } from 'lucide-react';
+import { Box, Braces, FileCode2, FlaskConical, FolderTree, Layers } from 'lucide-react';
 import clsx from 'clsx';
 import { FlowNodeData } from './layout';
 
@@ -72,4 +72,16 @@ export const TestNode = memo(({ data }: Props) => (
 ));
 TestNode.displayName = 'TestNode';
 
-export const nodeTypes = { file: FileNode, module: ModuleNode, class: ClassNode, function: FunctionNode, test: TestNode };
+export const GroupNode = memo(({ data }: Props) => {
+  const g = data.group;
+  const n = g?.members.length ?? data.node.member_count ?? 0;
+  const relation = g?.direction === 'out' ? `used by ${g.parentLabel}` : `depend on ${g?.parentLabel ?? ''}`;
+  const hits = g?.highlightedMembers ? ` · ${g.highlightedMembers} affected` : '';
+  return (
+    <Shell data={data} icon={<Layers className="w-4 h-4" />} accent={data.node.is_test ? 'text-emerald-400' : 'text-sky-300'}
+           title={`${data.node.label} (${n})`} subtitle={`${n} ${relation}${hits} · click to expand`} badge="group" />
+  );
+});
+GroupNode.displayName = 'GroupNode';
+
+export const nodeTypes = { file: FileNode, module: ModuleNode, class: ClassNode, function: FunctionNode, test: TestNode, siblings: GroupNode };

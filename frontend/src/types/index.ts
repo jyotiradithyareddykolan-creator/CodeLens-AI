@@ -214,6 +214,8 @@ export interface GraphEvidenceStats {
   possible_call_sites: number;
   indirect_dependents: number;
   tests_reaching: number;
+  /** Tests reached only through inferred / ambiguous paths (absent on older reports). */
+  possible_tests_reaching?: number;
   untested_callers: number;
   truncated: boolean;
 }

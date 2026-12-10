@@ -641,7 +641,13 @@ async def missing_tests_node(state: AnalysisState) -> Dict[str, Any]:
     for item in results[:MAX_MISSING_TEST_FINDINGS]:
         file = by_path[item.file_path]
         evidence = graph.get(file.previous_path or file.path, item.symbol) if graph.used else None
-        graph_tests = sorted({t.node.label + f" ({t.node.file_path})" for t in evidence.tests}) if evidence else []
+        graph_tests = sorted({t.node.label + f" ({t.node.file_path})" for t in evidence.confirmed_tests}) \
+            if evidence else []
+        possible_tests = sorted({t.node.label + f" ({t.node.file_path})" for t in evidence.possible_tests}
+                                - set(graph_tests)) if evidence else []
+        possible_note = (f" Possible (inferred or ambiguous, not confirmed) graph paths also lead from tests: "
+                         f"{', '.join(possible_tests[:3])}{' ...' if len(possible_tests) > 3 else ''}."
+                         if possible_tests else "")
         hunk = _hunk_id(file, "head", item.start_line, item.end_line)
         examined = (f"Examined {len(index.files)} test file(s)"
                     + (f" ({len(pr_tests)} changed in this PR)" if pr_tests else "")
@@ -661,6 +667,7 @@ async def missing_tests_node(state: AnalysisState) -> Dict[str, Any]:
                            f"file changed in this PR references it. {examined}")
             if graph_tests:
                 explanation += f" The dependency graph confirms tests reach it: {', '.join(graph_tests[:3])}."
+            explanation += possible_note
             severity = "low"
         else:
             title = f"No test references `{item.symbol}`"
@@ -669,7 +676,9 @@ async def missing_tests_node(state: AnalysisState) -> Dict[str, Any]:
             if item.conventional_test_files:
                 explanation += f" Conventional test file(s) exist: {', '.join(item.conventional_test_files)}."
             if evidence is not None:
-                explanation += " No test reaches it through the dependency graph either."
+                explanation += (" No test reaches it through a confirmed dependency-graph path either."
+                                + possible_note if possible_tests
+                                else " No test reaches it through the dependency graph either.")
             severity = "medium" if item.change == "added" else "low"
         findings.append(FindingDraft(
             category="missing_test", severity=severity, kind="potential_risk", title=title[:200],

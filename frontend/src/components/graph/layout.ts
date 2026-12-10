@@ -10,7 +10,14 @@ export const MAX_RENDERED_NODES = 300;
 export const NODE_WIDTH = 220;
 export const NODE_HEIGHT = 56;
 
-export type FlowNodeType = 'file' | 'module' | 'class' | 'function' | 'test';
+/** A node with more than this many neighbours on one side has those siblings grouped by file. */
+export const SIBLING_LIMIT = 12;
+/** If grouping crowded sibling sets still leaves more nodes than this, every same-file sibling set is grouped. */
+export const CROWDED_NODES = 40;
+export const GROUP_PREFIX = 'group:';
+
+// 'siblings', not 'group': React Flow styles its built-in `group` type (.react-flow__node-group).
+export type FlowNodeType = 'file' | 'module' | 'class' | 'function' | 'test' | 'siblings';
 
 export interface FlowNodeData extends Record<string, unknown> {
   node: GraphNodeData;
@@ -18,9 +25,145 @@ export interface FlowNodeData extends Record<string, unknown> {
   highlighted: boolean;
   dimmed: boolean;
   clustered?: number; // members folded into a module cluster
+  group?: SiblingGroup; // set on collapsed sibling-group nodes
+}
+
+export interface SiblingGroup {
+  key: string;
+  parent: string; // the node these siblings all connect to
+  parentLabel: string;
+  direction: 'in' | 'out'; // in: members point at the parent (callers / dependents); out: the parent points at them
+  file: string;
+  members: string[];
+  highlightedMembers?: number;
+}
+
+export const isGroupKey = (key: string) => key.startsWith(GROUP_PREFIX);
+
+/** Merge edges whose endpoints were remapped; confirmed and possible edges are never merged together. */
+function remapEdges(edges: GraphEdgeData[], mapKey: (key: string) => string | undefined): GraphEdgeData[] {
+  const merged = new Map<string, GraphEdgeData>();
+  edges.forEach((e) => {
+    const source = mapKey(e.source);
+    const target = mapKey(e.target);
+    if (!source || !target || source === target) return;
+    if (source === e.source && target === e.target && !merged.has(e.id)) {
+      merged.set(e.id, e);
+      return;
+    }
+    const id = `${source}->${target}:${e.type}${e.possible ? ':possible' : ''}`;
+    const existing = merged.get(id);
+    if (existing) {
+      merged.set(id, { ...existing, count: existing.count + e.count, line: null, candidates: null });
+    } else {
+      merged.set(id, { ...e, id, source, target });
+    }
+  });
+  return [...merged.values()];
+}
+
+/**
+ * Readability for crowded neighbourhoods. Every node gets a canonical parent: its neighbour
+ * one step closer to the centre (lowest key on ties). When a parent has more than ``limit``
+ * children on one side (e.g. 77 callers), those siblings are grouped by file; a file with a
+ * single sibling keeps its node. If the fully collapsed result still has more than
+ * CROWDED_NODES nodes (a wide fan-out of many small sibling sets), every sibling set is
+ * grouped by file. The mode is decided on the collapsed view, so expanding a group never
+ * changes which groups exist. Groups listed in ``expanded`` stay open. Graphs that are not
+ * crowded are returned unchanged.
+ */
+export function groupSiblings(
+  nodes: GraphNodeData[],
+  edges: GraphEdgeData[],
+  options: { center?: string | null; expanded?: Set<string>; limit?: number } = {},
+): { nodes: GraphNodeData[]; edges: GraphEdgeData[]; groups: Record<string, SiblingGroup> } {
+  const limit = options.limit ?? SIBLING_LIMIT;
+  const collapsed = groupSiblingsAt(nodes, edges, options.center, new Set(), limit);
+  const effective = collapsed.nodes.length > CROWDED_NODES ? 1 : limit;
+  if (!options.expanded?.size && effective === limit) return collapsed;
+  return groupSiblingsAt(nodes, edges, options.center, options.expanded ?? new Set(), effective);
+}
+
+function groupSiblingsAt(
+  nodes: GraphNodeData[],
+  edges: GraphEdgeData[],
+  center: string | null | undefined,
+  expanded: Set<string>,
+  limit: number,
+): { nodes: GraphNodeData[]; edges: GraphEdgeData[]; groups: Record<string, SiblingGroup> } {
+  const byKey = new Map(nodes.map((n) => [n.key, n]));
+  if (!center || !byKey.has(center) || nodes.length <= limit + 1) return { nodes, edges, groups: {} };
+
+  const adjacent = new Map<string, Set<string>>();
+  edges.forEach((e) => {
+    if (!byKey.has(e.source) || !byKey.has(e.target) || e.source === e.target) return;
+    if (!adjacent.has(e.source)) adjacent.set(e.source, new Set());
+    if (!adjacent.has(e.target)) adjacent.set(e.target, new Set());
+    adjacent.get(e.source)!.add(e.target);
+    adjacent.get(e.target)!.add(e.source);
+  });
+  const distance = new Map<string, number>([[center, 0]]);
+  let frontier = [center];
+  while (frontier.length) {
+    const next: string[] = [];
+    frontier.forEach((k) => adjacent.get(k)?.forEach((m) => {
+      if (!distance.has(m)) {
+        distance.set(m, distance.get(k)! + 1);
+        next.push(m);
+      }
+    }));
+    frontier = next;
+  }
+  const pointsAt = new Set(edges.map((e) => `${e.source}\u0000${e.target}`));
+  const siblings = new Map<string, string[]>(); // `${parent}|${direction}` -> children
+  nodes.forEach((n) => {
+    const d = distance.get(n.key);
+    if (!d) return; // the centre, or unreachable
+    const parent = [...(adjacent.get(n.key) ?? [])].filter((m) => distance.get(m) === d - 1).sort()[0];
+    if (!parent) return;
+    const direction = pointsAt.has(`${n.key}\u0000${parent}`) ? 'in' : 'out';
+    const slot = `${parent}|${direction}`;
+    siblings.set(slot, [...(siblings.get(slot) ?? []), n.key]);
+  });
+
+  const groups: Record<string, SiblingGroup> = {};
+  const groupOf = new Map<string, string>();
+  siblings.forEach((children, slot) => {
+    if (children.length <= limit) return;
+    const [parent, direction] = slot.split('|') as [string, 'in' | 'out'];
+    const byFile = new Map<string, string[]>();
+    children.forEach((k) => {
+      const file = byKey.get(k)?.file_path ?? splitKey(k).path;
+      byFile.set(file, [...(byFile.get(file) ?? []), k]);
+    });
+    byFile.forEach((members, file) => {
+      if (members.length < 2) return; // nothing to gain
+      const key = `${GROUP_PREFIX}${parent}|${direction}|${file}`;
+      groups[key] = { key, parent, parentLabel: byKey.get(parent)?.label ?? parent, direction, file, members: members.sort() };
+      if (!expanded.has(key)) members.forEach((m) => groupOf.set(m, key));
+    });
+  });
+  if (!groupOf.size) return { nodes, edges, groups };
+
+  const groupNodes: GraphNodeData[] = Object.values(groups)
+    .filter((g) => !expanded.has(g.key))
+    .map((g) => {
+      const members = g.members.map((k) => byKey.get(k)!);
+      return {
+        key: g.key, kind: 'group', label: g.file.split('/').pop() || g.file, file_path: g.file,
+        module: members[0]?.module ?? null, is_test: members.every((m) => m.is_test), is_exported: false,
+        member_count: g.members.length,
+      };
+    });
+  return {
+    nodes: [...nodes.filter((n) => !groupOf.has(n.key)), ...groupNodes],
+    edges: remapEdges(edges, (k) => groupOf.get(k) ?? (byKey.has(k) ? k : undefined)),
+    groups,
+  };
 }
 
 export function nodeType(node: GraphNodeData): FlowNodeType {
+  if (node.kind === 'group') return 'siblings';
   if (node.is_test) return 'test';
   if (node.kind === 'module') return 'module';
   if (node.kind === 'file') return 'file';
@@ -82,23 +225,13 @@ export function clusterByModule(
       is_test: false, is_exported: false, member_count: count,
     }));
   const visible = new Set([...kept, ...clusterNodes.map((c) => c.key)]);
-  const merged = new Map<string, GraphEdgeData>();
-  edges.forEach((e) => {
-    const source = kept.has(e.source) ? e.source : clusterOf.get(e.source);
-    const target = kept.has(e.target) ? e.target : clusterOf.get(e.target);
-    if (!source || !target || source === target || !visible.has(source) || !visible.has(target)) return;
-    const id = `${source}->${target}:${e.type}`;
-    const existing = merged.get(id);
-    if (existing) {
-      existing.count += e.count;
-      existing.possible = existing.possible && e.possible;
-    } else {
-      merged.set(id, { ...e, id, source, target });
-    }
-  });
+  const mapKey = (k: string) => {
+    const mapped = kept.has(k) ? k : clusterOf.get(k);
+    return mapped && visible.has(mapped) ? mapped : undefined;
+  };
   return {
     nodes: [...nodes.filter((n) => kept.has(n.key)), ...clusterNodes],
-    edges: [...merged.values()],
+    edges: remapEdges(edges, mapKey),
     clusters,
   };
 }
@@ -107,7 +240,7 @@ export function clusterByModule(
 export function layoutGraph(
   nodes: GraphNodeData[],
   edges: GraphEdgeData[],
-  options: { center?: string | null; highlighted?: Set<string>; showPossible?: boolean } = {},
+  options: { center?: string | null; highlighted?: Set<string>; showPossible?: boolean; groups?: Record<string, SiblingGroup> } = {},
 ): { nodes: Node<FlowNodeData>[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 90, marginx: 20, marginy: 20 });
@@ -120,6 +253,11 @@ export function layoutGraph(
   const highlighted = options.highlighted;
   const flowNodes: Node<FlowNodeData>[] = nodes.map((n) => {
     const pos = g.node(n.key) ?? { x: 0, y: 0 };
+    const baseGroup = options.groups?.[n.key];
+    // A collapsed group is highlighted when any of its members is (impact analysis).
+    const hits = baseGroup ? baseGroup.members.filter((m) => highlighted?.has(m)).length : 0;
+    const group = baseGroup ? { ...baseGroup, highlightedMembers: hits } : undefined;
+    const isHighlighted = Boolean(highlighted?.has(n.key)) || hits > 0;
     return {
       id: n.key,
       type: nodeType(n),
@@ -127,9 +265,10 @@ export function layoutGraph(
       data: {
         node: n,
         center: n.key === options.center,
-        highlighted: Boolean(highlighted?.has(n.key)),
-        dimmed: Boolean(highlighted && highlighted.size > 0 && !highlighted.has(n.key) && n.key !== options.center),
+        highlighted: isHighlighted,
+        dimmed: Boolean(highlighted && highlighted.size > 0 && !isHighlighted && n.key !== options.center),
         clustered: n.key.startsWith('cluster:') ? n.member_count ?? undefined : undefined,
+        group,
       },
     };
   });
@@ -139,7 +278,7 @@ export function layoutGraph(
       id: e.id,
       source: e.source,
       target: e.target,
-      label: e.count > 1 ? `${style.label} ×${e.count}` : e.possible ? `possibly ${style.label}` : undefined,
+      label: `${e.possible ? 'possibly ' : ''}${e.count > 1 || e.possible ? style.label : ''}${e.count > 1 ? ` ×${e.count}` : ''}` || undefined,
       animated: false,
       style: { stroke: style.stroke, strokeWidth: Math.min(1 + Math.log2(e.count), 4), strokeDasharray: e.possible ? '6 4' : undefined, opacity: e.possible ? 0.7 : 1 },
       data: { edge: e },

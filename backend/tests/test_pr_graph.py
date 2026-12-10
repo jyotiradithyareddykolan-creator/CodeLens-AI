@@ -197,3 +197,31 @@ async def test_snapshot_rows_prefer_confirmed_calls(db_session):
     rows = [r for r in _graph_rows(evidence, set()) if r["affected_symbol"] == "run"]
     assert len(rows) == 1  # one row per caller
     assert (rows[0]["impact_type"], rows[0]["resolution"]) == ("direct", "resolved")
+
+
+@pytest.mark.asyncio
+async def test_tests_reaching_only_through_possible_paths_are_not_coverage(db_session):
+    """Found validating civiclens: `store.scheme()` in a test is an inferred call, so the report must
+    not say the graph *confirms* a test reaches `Store.scheme`, nor count it as coverage."""
+    files = {
+        "m.py": ("class Store:\n    def scheme(self):\n        return 1\n\n\n"
+                 "def helper():\n    return 2\n\n\ndef api(store):\n    return store.scheme() + helper()\n"),
+        "app.py": "from m import helper\n\n\ndef handler():\n    return helper()\n",
+        "tests/test_m.py": ("from m import helper\n\n\ndef test_scheme(store):\n    assert store.scheme() == 1\n\n\n"
+                            "def test_helper():\n    assert helper() == 2\n"),
+    }
+    repo_id = await make_store_repo(db_session)
+    await apply(db_session, repo_id, files, C1)
+    repo = await db_session.get(Repository, repo_id)
+    repo.is_indexed, repo.last_indexed_commit = True, C1
+    await db_session.commit()
+    evidence = await load_graph_evidence(db_session, repo_id, {"m.py": None},
+                                         [("m.py", "Store.scheme"), ("m.py", "helper")])
+    scheme, helper = evidence.get("m.py", "Store.scheme"), evidence.get("m.py", "helper")
+    assert scheme.tests and not scheme.confirmed_tests  # only an inferred path from test_scheme
+    assert {t.node.label for t in scheme.possible_tests} == {"test_scheme"}
+    assert {t.node.label for t in helper.confirmed_tests} == {"test_helper"}
+    stats = evidence.stats()
+    assert (stats["tests_reaching"], stats["possible_tests_reaching"]) == (1, 1)
+    # Confirmed non-test callers: `handler` and `api` (both call helper). No test calls either of them.
+    assert stats["untested_callers"] == 2

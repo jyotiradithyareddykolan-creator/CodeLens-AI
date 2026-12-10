@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # graph_status becomes needs_rebuild). Bump RESOLVER_VERSION when only resolution
 # changes (the next snapshot re-resolves every row).
 EXTRACTION_VERSION = 1
-RESOLVER_VERSION = 1
+RESOLVER_VERSION = 2  # 2: method calls on expression receivers are inferred
 INCREMENTAL_THRESHOLD = 0.4
 IMPORTER_CLOSURE_DEPTH = 5
 MAX_EXPORTS_PER_FILE = 500

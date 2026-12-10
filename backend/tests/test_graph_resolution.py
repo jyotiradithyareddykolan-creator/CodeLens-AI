@@ -46,6 +46,29 @@ async def test_python_resolution_cases(session):
     assert find(e, "tests/test_util.py", "test_fmt", "fmt")[:2] == ("resolved", "pkg/util.py::fmt")
 
 
+async def test_method_calls_on_expression_receivers_are_inferred(session):
+    """`get_store().scheme()` and `items[0].scheme()` have unknown receivers, like an untyped local:
+    they get the same possible-caller inference and are never confirmed (found validating civiclens)."""
+    files = {
+        "m.py": "class Store:\n    def scheme(self):\n        return 1\n\n\ndef get_store():\n    return Store()\n",
+        "u.py": ("from m import get_store\n\n\ndef use(items):\n    get_store().scheme()\n"
+                 "    items[0].scheme()\n    get_store().get('x')\n    get_store().nothing_defines_this()\n"),
+        "web/s.ts": "export class Svc {\n  go() {\n    return 1;\n  }\n}\n",
+        "web/u.ts": "import { make } from './m';\n\nexport function use() {\n  return make().go();\n}\n",
+    }
+    repo_id = await make_repo(session)
+    await apply(session, repo_id, files, C1)
+    e = await edges(session, repo_id)
+    receivers = {v[:2] for (p, c, t, _), v in e.items() if (p, c, t) == ("u.py", "use", "get_store")}
+    assert receivers == {("resolved", "m.py::get_store")}  # the receiver call itself stays confirmed
+    for callee in ("get_store().scheme", "items[0].scheme"):
+        assert find(e, "u.py", "use", callee)[:2] == ("inferred", "m.py::Store.scheme"), callee
+        assert find(e, "u.py", "use", callee)[3] == "low"
+    assert find(e, "u.py", "use", "get_store().get")[0] == "unresolved"  # generic names are never inferred
+    assert find(e, "u.py", "use", "get_store().nothing_defines_this")[0] == "unresolved"
+    assert find(e, "web/u.ts", "use", "make().go")[:2] == ("inferred", "web/s.ts::Svc.go")
+
+
 async def test_typescript_resolution_cases(session):
     repo_id = await make_repo(session)
     await apply(session, repo_id, FILES, C1)

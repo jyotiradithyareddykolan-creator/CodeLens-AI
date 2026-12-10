@@ -66,7 +66,8 @@ export const PRImpactPanel: React.FC<Props> = ({ repositoryId, impacts, stats })
       {graph?.used && (
         <p className="text-[11px] text-slate-400">
           {graph.call_sites} confirmed call site(s), {graph.possible_call_sites} possible (inferred or ambiguous, not confirmed),{' '}
-          {graph.indirect_dependents} indirect dependent(s), {graph.tests_reaching} test(s) reaching the changed code,{' '}
+          {graph.indirect_dependents} indirect dependent(s), {graph.tests_reaching} test(s) reaching the changed code
+          {graph.possible_tests_reaching ? ` (+${graph.possible_tests_reaching} only through possible paths)` : ''},{' '}
           {graph.untested_callers} caller(s) no test calls.{graph.truncated ? ' Truncated at the analysis limits.' : ''}
         </p>
       )}
