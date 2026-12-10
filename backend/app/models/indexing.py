@@ -40,6 +40,8 @@ class IndexedFile(Base, TimestampMixin):
     # imports through aliases, default exports and barrel files.
     is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     export_map: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # Phase 7: parse/chunk pipeline version that produced this file's rows (NULL = 1).
+    index_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Relationships
     repository: Mapped["Repository"] = relationship("Repository", back_populates="indexed_files")
@@ -242,7 +244,7 @@ class IndexingJob(Base, TimestampMixin):
     repository_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("repositories.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    # queued, running, succeeded, failed
+    # queued, running, succeeded, failed, superseded
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True, nullable=False)
     trigger: Mapped[str] = mapped_column(String(20), default="manual", nullable=False)  # manual, push, retry
     requested_ref: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
@@ -269,6 +271,14 @@ class IndexingJob(Base, TimestampMixin):
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Phase 7. mode: initial | incremental | full | noop | superseded. A worker owns a
+    # running job only while it holds the lease; every write checks the token, so a worker
+    # whose lease expired (and was taken over) can never overwrite newer data.
+    mode: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    lease_token: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    superseded_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(GUID(), nullable=True)
+    duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     repository: Mapped["Repository"] = relationship("Repository", back_populates="indexing_jobs")
 

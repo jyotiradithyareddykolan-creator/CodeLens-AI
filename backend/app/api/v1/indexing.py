@@ -15,6 +15,7 @@ from app.core.rate_limit import search_rate_limiter
 from app.database.session import get_async_db
 from app.indexing import jobs as job_service
 from app.indexing.embeddings import EmbeddingError, GeminiEmbedder
+from app.graph.queries import status_of as graph_status_of
 from app.indexing.store import search_similar_chunks
 from app.rag.query import analyze_query
 from app.rag.retrieval import HybridRetriever, RetrievalFilters
@@ -48,9 +49,10 @@ def _chunk_response(chunk: CodeChunk) -> ChunkResponse:
 
 
 async def _start(db: AsyncSession, user: User, repo_id: uuid.UUID, response: Response,
-                 force_full: bool, trigger: str) -> IndexingJobResponse:
+                 force_full: bool, trigger: str, ref: Optional[str] = None) -> IndexingJobResponse:
     repo = await get_owned_repository(db, user, repo_id)
-    job, created = await job_service.request_indexing(db, repo, trigger=trigger, force_full=force_full)
+    job, created = await job_service.request_indexing(db, repo, trigger=trigger, force_full=force_full,
+                                                      requested_ref=ref)
     if not created:
         response.status_code = status.HTTP_200_OK
         if not job_service.needs_redispatch(job):
@@ -76,7 +78,7 @@ async def start_indexing(
     current_user: User = Depends(require_current_user),
 ):
     force_full = payload.force_full if payload else False
-    return await _start(db, current_user, repo_id, response, force_full, "manual")
+    return await _start(db, current_user, repo_id, response, force_full, "manual", payload.ref if payload else None)
 
 
 @router.post("/{repo_id}/reindex", response_model=IndexingJobResponse, status_code=status.HTTP_202_ACCEPTED,
@@ -107,7 +109,7 @@ async def retry_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Indexing job not found")
     if job.status != "failed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only failed jobs can be retried")
-    return await _start(db, current_user, repo_id, response, job.force_full, "retry")
+    return await _start(db, current_user, repo_id, response, job.force_full, "retry", job.requested_ref)
 
 
 @router.get("/{repo_id}/index/status", response_model=IndexingStatusResponse, summary="Indexing status")
@@ -119,6 +121,7 @@ async def indexing_status(
     repo = await get_owned_repository(db, current_user, repo_id)
     active = await job_service.active_job(db, repo.id)
     latest = await job_service.latest_job(db, repo.id)
+    succeeded = await job_service.latest_job(db, repo.id, status="succeeded")
     return IndexingStatusResponse(
         repository_id=repo.id, indexing_status=repo.indexing_status, is_indexed=repo.is_indexed,
         last_indexed_commit=repo.last_indexed_commit, last_indexed_at=repo.last_indexed_at,
@@ -126,6 +129,10 @@ async def indexing_status(
         embeddings_enabled=bool(settings.GEMINI_API_KEY),
         active_job=IndexingJobResponse.model_validate(active) if active else None,
         latest_job=IndexingJobResponse.model_validate(latest) if latest else None,
+        indexed_ref=repo.indexed_ref, target_commit_sha=repo.target_commit_sha, target_ref=repo.target_ref,
+        target_requested_at=repo.target_requested_at, graph_commit_sha=repo.graph_commit_sha,
+        graph_status=graph_status_of(repo),
+        last_successful_job=IndexingJobResponse.model_validate(succeeded) if succeeded else None,
     )
 
 

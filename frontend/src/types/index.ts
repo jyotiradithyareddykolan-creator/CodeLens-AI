@@ -342,7 +342,10 @@ export interface InstallationRepository {
   connected_repository_id?: string | null;
 }
 
-export type IndexingJobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+export type IndexingJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'superseded';
+
+/** How a run treated the repository (Phase 7); null for runs recorded before it. */
+export type IndexingMode = 'initial' | 'incremental' | 'full' | 'noop' | 'superseded';
 
 export interface IndexingJob {
   id: string;
@@ -353,7 +356,11 @@ export interface IndexingJob {
   progress: number;
   commit_sha?: string | null;
   base_commit_sha?: string | null;
+  requested_ref?: string | null;
   force_full: boolean;
+  mode?: IndexingMode | null;
+  superseded_by_id?: string | null;
+  duration_ms?: number | null;
   attempts: number;
   files_total: number;
   files_changed: number;
@@ -385,6 +392,13 @@ export interface IndexingStatus {
   embeddings_enabled: boolean;
   active_job?: IndexingJob | null;
   latest_job?: IndexingJob | null;
+  indexed_ref?: string | null;
+  target_commit_sha?: string | null;
+  target_ref?: string | null;
+  target_requested_at?: string | null;
+  graph_commit_sha?: string | null;
+  graph_status?: string | null;
+  last_successful_job?: IndexingJob | null;
 }
 
 export interface IndexedFileInfo {

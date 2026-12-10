@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +23,7 @@ from app.pr_analysis.lifecycle import (
     supersede_outdated,
     upsert_pull_request,
 )
+from app.services.github_service import is_git_sha
 from app.services.installation_service import upsert_installation_from_webhook
 from app.workers.celery_app import (
     INCREMENTAL_REINDEX_TASK_NAME,
@@ -252,7 +253,6 @@ class WebhookService:
         """Handles push webhook event to trigger incremental indexing."""
         repo_data = payload.get("repository", {})
         repo_gh_id = repo_data.get("id")
-        ref = payload.get("ref", "")  # e.g. "refs/heads/main"
 
         if not repo_gh_id:
             return
@@ -263,13 +263,12 @@ class WebhookService:
         if not repo:
             return
 
-        branch_name = ref.replace("refs/heads/", "")
-        # Only index pushes to the default branch
-        if branch_name == repo.default_branch:
-            head_commit = payload.get("after")
+        target = push_target(repo, payload)
+        if target is not None:
+            head_commit, branch_name = target
             if settings.ENVIRONMENT != "testing":
                 async def send() -> None:
-                    self._send_push(repo.id, repo.full_name, head_commit)
+                    self._send_push(repo.id, repo.full_name, head_commit, branch_name)
 
                 if after_commit is not None:
                     after_commit.append(send)
@@ -277,9 +276,9 @@ class WebhookService:
                     await send()
 
     @staticmethod
-    def _send_push(repo_id: Any, full_name: str, head_commit: Any) -> None:
+    def _send_push(repo_id: Any, full_name: str, head_commit: Any, branch: Optional[str] = None) -> None:
         try:
-            dispatched = dispatch_registered_task(INCREMENTAL_REINDEX_TASK_NAME, str(repo_id), head_commit)
+            dispatched = dispatch_registered_task(INCREMENTAL_REINDEX_TASK_NAME, str(repo_id), head_commit, branch)
             if dispatched:
                 logger.info(f"Enqueued incremental reindex for {full_name} at {head_commit}")
             else:
@@ -289,5 +288,23 @@ class WebhookService:
                 )
         except Exception as e:
             logger.warning(f"Failed to enqueue Celery push task: {type(e).__name__}")
+
+def push_target(repo: Repository, payload: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """``(commit_sha, branch)`` to index for a push event, or None.
+
+    Pushes are followed on the branch the repository is indexed from (``indexed_ref``,
+    the default branch until another branch was indexed). Branch deletions, tags and
+    malformed SHAs are ignored. Force-pushes are indexed like any push: change detection
+    compares blob SHAs with the published snapshot, so rewritten history is safe.
+    """
+    ref = payload.get("ref")
+    after = payload.get("after")
+    if not isinstance(ref, str) or not ref.startswith("refs/heads/") or payload.get("deleted"):
+        return None
+    if not is_git_sha(after) or after == "0" * 40:
+        return None
+    branch = ref[len("refs/heads/"):]
+    return (after, branch) if branch == (repo.indexed_ref or repo.default_branch) else None
+
 
 webhook_service = WebhookService()

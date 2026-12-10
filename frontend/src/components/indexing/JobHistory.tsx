@@ -13,6 +13,11 @@ const STATUS_STYLES: Record<string, string> = {
   running: 'bg-blue-950 text-blue-300 border-blue-800/60',
   succeeded: 'bg-emerald-950 text-emerald-400 border-emerald-800/60',
   failed: 'bg-rose-950/60 text-rose-300 border-rose-800/60',
+  superseded: 'bg-slate-900 text-slate-400 border-slate-700',
+};
+
+const MODE_LABELS: Record<string, string> = {
+  initial: 'initial', incremental: 'incremental', full: 'full rebuild', noop: 'no changes', superseded: 'superseded',
 };
 
 export function formatDateTime(value?: string | null): string {
@@ -175,6 +180,9 @@ export const JobHistory: React.FC<{ repoId: string; hasActiveJob: boolean; refre
                           <span className={`px-1.5 py-0.5 rounded-full border ${STATUS_STYLES[job.status] ?? STATUS_STYLES.queued}`}>
                             {job.status}
                           </span>
+                          {job.mode && job.mode !== 'superseded' && (
+                            <span className="ml-1 text-slate-500">{MODE_LABELS[job.mode] ?? job.mode}</span>
+                          )}
                         </button>
                       </td>
                       <td className="py-1.5 px-3 font-mono">{shortSha(job.commit_sha)}</td>

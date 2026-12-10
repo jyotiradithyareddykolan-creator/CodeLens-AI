@@ -92,7 +92,11 @@ class _TreeWalker:
             raise DiscoveryError(
                 f"Repository tree needs more than {settings.INDEX_MAX_TREE_REQUESTS} API requests"
             )
-        return await self.github.get_tree(self.installation_id, self.owner, self.repo, sha, recursive)
+        listing = await self.github.get_tree(self.installation_id, self.owner, self.repo, sha, recursive)
+        # A listing we cannot read completely must never look like "these files were deleted".
+        if not isinstance(listing, dict) or not isinstance(listing.get("tree"), list):
+            raise DiscoveryError("GitHub returned an incomplete repository tree")
+        return listing
 
     async def entries(self, commit_sha: str) -> Tuple[List[dict], bool]:
         """Return (all non-tree entries with full paths, used_fallback)."""

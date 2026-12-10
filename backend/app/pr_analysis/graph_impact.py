@@ -23,7 +23,7 @@ from sqlalchemy.orm import aliased
 from app.graph.impact import ImpactEngine
 from app.graph.queries import candidates_clause, status_of
 from app.graph.schemas import ImpactItem, ImpactRequest, ImpactTarget
-from app.models import CodeSymbol, Dependency, IndexedFile, Repository
+from app.models import CodeSymbol, Dependency, IndexedFile, IndexingJob, Repository
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +95,11 @@ class GraphEvidence:
     symbols: Dict[str, SymbolEvidence] = field(default_factory=dict)
     untested_callers: int = 0
     truncated: bool = False
+    # Phase 7: the indexed commit the graph should match, whether the graph lags behind it,
+    # and whether newer indexing is queued / running (the snapshot may be about to change).
+    index_commit: Optional[str] = None
+    graph_behind_index: bool = False
+    indexing_pending: bool = False
 
     def get(self, path: str, qualified_name: str) -> Optional[SymbolEvidence]:
         return self.symbols.get(f"{path}::{qualified_name}")
@@ -103,7 +108,7 @@ class GraphEvidence:
     def confidence(self) -> str:
         if not self.used:
             return "unavailable"
-        return "stale" if self.stale_files else "current"
+        return "stale" if self.stale_files or self.graph_behind_index else "current"
 
     def stats(self) -> Dict[str, object]:
         callers = [c for s in self.symbols.values() for c in s.callers]
@@ -118,6 +123,8 @@ class GraphEvidence:
             "possible_tests_reaching": len({t.node.key for s in self.symbols.values() for t in s.possible_tests}
                                            - {t.node.key for s in self.symbols.values() for t in s.confirmed_tests}),
             "untested_callers": self.untested_callers, "truncated": self.truncated,
+            "index_commit": self.index_commit, "graph_behind_index": self.graph_behind_index,
+            "indexing_pending": self.indexing_pending,
         }
 
 
@@ -138,7 +145,15 @@ async def load_graph_evidence(session: AsyncSession, repository_id: uuid.UUID,
         return unavailable({"none": "No dependency graph has been built.",
                             "needs_rebuild": "The dependency graph needs a rebuild (built by an older version or "
                                              "from a partial parse)."}.get(state, f"Graph status: {state}."))
-    evidence = GraphEvidence(used=True, graph_commit=repo.graph_commit_sha)
+    pending = (await session.execute(select(IndexingJob.id).where(
+        IndexingJob.repository_id == repository_id, IndexingJob.status.in_(("queued", "running"))).limit(1))
+    ).first() is not None
+    evidence = GraphEvidence(
+        used=True, graph_commit=repo.graph_commit_sha, index_commit=repo.last_indexed_commit,
+        graph_behind_index=repo.graph_commit_sha != repo.last_indexed_commit,
+        # Only a queued / running job counts: a target left behind by a failed run is not "pending".
+        indexing_pending=pending,
+    )
 
     indexed = dict((await session.execute(
         select(IndexedFile.file_path, IndexedFile.file_hash).where(
