@@ -1,4 +1,4 @@
-"""Local end-to-end check of Phase 5 PR analysis on the real stack.
+"""Local end-to-end check of Phase 5 PR analysis and the Phase 6 dependency graph on the real stack.
 
 Runs the real FastAPI app, a real Celery worker process, real Redis and real
 PostgreSQL + pgvector. GitHub and Gemini are replaced by a local HTTP server that
@@ -14,7 +14,9 @@ Requirements: `docker compose up -d db redis`, and a DISPOSABLE database (defaul
 Scenario: index the base commit -> sync PRs -> signed `opened` webhook -> worker
 analyses the PR (static rules + scripted Gemini reviewers, one fabricated finding) ->
 re-delivery is ignored -> `synchronize` webhook supersedes the old analysis and the
-new head is analysed -> forced manual re-run -> history.
+new head is analysed -> forced manual re-run -> history. Phase 6: the graph is built
+while indexing (status, overview, search, callers, impact), the PR report carries graph
+call sites, and a graph rebuild runs as a Celery indexing job.
 """
 
 import argparse
@@ -268,6 +270,27 @@ async def scenario(remote: Remote) -> dict:
         index = (await client.get(f"/api/v1/repositories/{repo_id}/index/status", headers=headers)).json()
         assert index["latest_job"]["status"] == "succeeded", index["latest_job"]
 
+        print("[1b] dependency graph built with the index")
+        graph_url = f"/api/v1/repositories/{repo_id}/graph"
+        gstatus = (await client.get(f"{graph_url}/status", headers=headers)).json()
+        assert gstatus["status"] == "ready" and gstatus["graph_commit_sha"] == index["last_indexed_commit"], gstatus
+        overview = (await client.get(f"{graph_url}/overview", headers=headers)).json()
+        assert {"module:app", "module:tests"} <= {n["key"] for n in overview["nodes"]}, overview
+        found = (await client.get(f"{graph_url}/search", params={"q": "format_name"}, headers=headers)).json()
+        assert found["items"][0]["key"] == "app/service.py::format_name", found
+        callers = (await client.get(f"{graph_url}/callers", params={"path": "app/service.py",
+                                                                   "qualified_name": "format_name"},
+                                    headers=headers)).json()
+        assert [(c["node"]["key"], c["resolution"], c["line"]) for c in callers["items"]] == [
+            ("app/api.py::handler", "resolved", 5)], callers
+        impact = (await client.post(f"{graph_url}/impact", json={"targets": [
+            {"file_path": "app/service.py", "qualified_name": "load_users"}]}, headers=headers)).json()
+        assert {"app/api.py::handler"} <= {i["node"]["key"] for i in impact["items"]}, impact
+        assert [t["node"]["key"] for t in impact["tests"]] == ["tests/test_service.py::test_load_users"], impact
+        report["graph"] = {"status": gstatus["status"], "stats": {k: gstatus["stats"][k] for k in
+                                                                  ("files", "symbols", "edges", "mode")},
+                           "impact_counts": impact["counts"]}
+
         print("[2] sync pull requests (read-only)")
         sync = (await client.post(f"/api/v1/repositories/{repo_id}/pull-requests/sync", headers=headers)).json()
         assert sync["created"] == 1, sync
@@ -301,12 +324,20 @@ async def scenario(remote: Remote) -> dict:
         assert removed["kind"] == "confirmed_issue" and "app/api.py" in removed["description"], removed
         assert any(f["category"] == "missing_test" for f in findings)
         assert analysis["impacts"], "no affected importers"
+        graph_stats = stats["graph"]
+        assert graph_stats["used"] and graph_stats["confidence"] == "current", graph_stats
+        assert "`handler` (app/api.py:5)" in removed["description"], removed
+        call_rows = [i for i in analysis["impacts"] if i["relationship_kind"] == "CALLS"]
+        assert any(i["affected_symbol"] == "handler" and i["resolution"] == "resolved" and i["source_line"] == 5
+                   and i["graph_commit_sha"] == index["last_indexed_commit"] for i in call_rows), call_rows
+        assert any(f["name"] == "direct_callers" for f in stats["risk_factors"]), stats["risk_factors"]
         report["first_analysis"] = {
             "status": first["status"], "risk": (first["risk_level"], first["risk_score"]),
             "findings": sorted((f["category"], f["kind"], f["rule_id"] or f["source"]) for f in findings),
             "rejected_ai_findings": stats["rejected_ai_findings_total"],
             "categories": {k: v["status"] for k, v in stats["categories"].items()},
             "summary": analysis["summary"], "duration_seconds": stats["duration_seconds"],
+            "graph": graph_stats, "impact_rows": len(analysis["impacts"]),
         }
 
         print("[4] re-delivery and new delivery id for the same commit")
@@ -339,6 +370,21 @@ async def scenario(remote: Remote) -> dict:
         assert detail["latest_analysis"]["status"] == "completed"
         history = (await client.get("/api/v1/pr-analyses", headers=headers)).json()
         report["history"] = [(h["status"], h["head_sha"][:7], h["trigger"]) for h in history["items"]]
+
+        print("[7] graph rebuild (queued as a full re-index job)")
+        rebuild = await client.post(f"{graph_url}/rebuild", headers=headers)
+        assert rebuild.status_code == 202 and rebuild.json()["trigger"] == "graph", rebuild.text
+        deadline = time.time() + 120
+        while (await client.get(f"/api/v1/repositories/{repo_id}/index/status", headers=headers)).json()["active_job"]:
+            assert time.time() < deadline
+            await asyncio.sleep(1)
+        job = (await client.get(f"/api/v1/repositories/{repo_id}/index/jobs/{rebuild.json()['id']}",
+                                headers=headers)).json()
+        assert job["status"] == "succeeded" and job["force_full"], job
+        rebuilt = (await client.get(f"{graph_url}/status", headers=headers)).json()
+        assert rebuilt["status"] == "ready" and rebuilt["stats"]["mode"] == "full", rebuilt
+        assert rebuilt["stats"]["edges"] == gstatus["stats"]["edges"], (rebuilt["stats"], gstatus["stats"])
+        report["graph_rebuild"] = {"job": job["status"], "mode": rebuilt["stats"]["mode"]}
         report["remote_calls"] = remote.calls
     return report
 

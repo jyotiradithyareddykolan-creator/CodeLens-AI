@@ -70,6 +70,42 @@ class Export:
 
 
 @dataclass(frozen=True)
+class CallSite:
+    """One call, instantiation, JSX usage or decorator application (Phase 6).
+
+    ``callee`` is the expression as written (truncated); ``name`` its last identifier.
+    ``caller`` is the qualified name of the innermost enclosing function, method or
+    class (``None`` = module level). ``receiver`` is the first segment of a dotted
+    callee (``self``/``this``/``cls``/``super`` or a name); ``receiver_type`` is a
+    constructor seen assigned to that local variable earlier in the same scope.
+    ``binding`` is the local import binding the callee starts with, if any.
+    """
+
+    callee: str
+    name: str
+    line: int
+    column: int
+    form: str  # call | method | self | super | new | jsx | decorator | dynamic | dynamic_import
+    caller: Optional[str] = None
+    receiver: Optional[str] = None
+    receiver_type: Optional[str] = None
+    binding: Optional[str] = None
+    dynamic: bool = False
+    argument: Optional[str] = None  # literal argument of a dynamic import / getattr
+
+
+@dataclass(frozen=True)
+class Heritage:
+    """A base written in a class or interface declaration (Phase 6)."""
+
+    symbol: str  # qualified name of the class / interface
+    base: str  # as written, generic arguments removed
+    kind: str  # extends | implements
+    line: int
+    column: int
+
+
+@dataclass(frozen=True)
 class ParseResult:
     path: str
     language: str
@@ -80,3 +116,7 @@ class ParseResult:
     has_errors: bool = False
     # First few lines containing syntax errors (1-based); parsing still succeeds.
     error_lines: Tuple[int, ...] = field(default=())
+    calls: Tuple[CallSite, ...] = ()
+    heritage: Tuple[Heritage, ...] = ()
+    # True when the per-file call-site limit was reached.
+    calls_truncated: bool = False

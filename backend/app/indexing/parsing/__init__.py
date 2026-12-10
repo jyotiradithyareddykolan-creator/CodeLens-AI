@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from tree_sitter import Tree
 
+from app.graph.extract import extract_sites
 from app.indexing.parsing.common import error_lines
 from app.indexing.parsing.ecmascript import EcmaScriptExtractor
 from app.indexing.parsing.languages import (
@@ -20,7 +21,7 @@ from app.indexing.parsing.languages import (
     new_parser,
     supported_languages,
 )
-from app.indexing.parsing.models import Export, Import, ParseResult, Symbol, SymbolKind
+from app.indexing.parsing.models import CallSite, Export, Heritage, Import, ParseResult, Symbol, SymbolKind
 from app.indexing.parsing.python import PythonExtractor
 
 _EXTRACTORS = {
@@ -60,6 +61,7 @@ def parse_file(path: str, language: str, text: str) -> ParsedFile:
     tree = new_parser(language).parse(source)
     root = tree.root_node
     symbols, imports, exports = extractor_cls(source, root).run()
+    calls, heritage, calls_truncated = extract_sites(language, source, root, symbols, imports)
     result = ParseResult(
         path=path,
         language=language,
@@ -69,6 +71,9 @@ def parse_file(path: str, language: str, text: str) -> ParsedFile:
         exports=exports,
         has_errors=root.has_error,
         error_lines=error_lines(root) if root.has_error else (),
+        calls=calls,
+        heritage=heritage,
+        calls_truncated=calls_truncated,
     )
     return ParsedFile(result=result, tree=tree, source=source)
 
@@ -79,6 +84,8 @@ def parse_source(path: str, language: str, text: str) -> ParseResult:
 
 
 __all__ = [
+    "CallSite",
+    "Heritage",
     "Export",
     "Import",
     "ParsedFile",

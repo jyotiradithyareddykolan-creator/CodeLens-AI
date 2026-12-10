@@ -189,10 +189,12 @@ async def indexing_stats(
             CodeChunk.repository_id == repo.id, CodeChunk.embedding_key.in_(
                 select(ChunkEmbedding.embedding_key).where(ChunkEmbedding.repository_id == repo.id)))),
         total_chunks=await scalar(select(func.count()).select_from(CodeChunk).where(CodeChunk.repository_id == repo.id)),
+        # Import statements (graph edges such as CALLS are reported by the graph API).
         dependencies_total=await scalar(select(func.count()).select_from(Dependency).where(
-            Dependency.repository_id == repo.id)),
+            Dependency.repository_id == repo.id, Dependency.relationship_type == "IMPORTS")),
         dependencies_resolved=await scalar(select(func.count()).select_from(Dependency).where(
-            Dependency.repository_id == repo.id, Dependency.target_file_id.is_not(None))),
+            Dependency.repository_id == repo.id, Dependency.relationship_type == "IMPORTS",
+            Dependency.target_file_id.is_not(None))),
     )
 
 

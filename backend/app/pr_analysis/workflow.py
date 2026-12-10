@@ -43,6 +43,13 @@ from app.models import (
     PullRequest,
 )
 from app.pr_analysis.changes import ChangedFile, PRChanges, collect_changes
+from app.pr_analysis.graph_impact import (
+    GraphEvidence,
+    SymbolEvidence,
+    describe_call_sites,
+    load_graph_evidence,
+    unavailable,
+)
 from app.pr_analysis.lifecycle import apply_pr_data, is_current, utcnow
 from app.pr_analysis.reviewers import (
     FOCUS,
@@ -133,7 +140,8 @@ class AnalysisState(TypedDict, total=False):
     static_findings: List[FindingDraft]
     breaking_items: List[Dict[str, Any]]
     importers: Dict[str, List[Tuple[str, Optional[str]]]]
-    impact_rows: List[Dict[str, str]]
+    graph: GraphEvidence
+    impact_rows: List[Dict[str, Any]]
     context: Optional[AssembledContext]
     llm_findings: Annotated[List[FindingDraft], operator.add]
     rejections: Annotated[List[Dict[str, str]], operator.add]
@@ -248,6 +256,67 @@ async def _importers(deps: AnalysisDeps, paths: List[str]) -> Dict[str, List[Tup
     return result
 
 
+async def _graph_evidence(deps: AnalysisDeps, changes: PRChanges) -> GraphEvidence:
+    """Dependency-graph callers / dependents / tests of the changed symbols (merge-base names)."""
+    if not deps.repo_indexed:
+        return unavailable("The repository is not indexed.")
+    base_files: Dict[str, Optional[str]] = {}
+    wanted: List[Tuple[str, str]] = []
+    for file in changes.files:
+        if not file.analyzed or file.status == "added":
+            continue
+        base_path = file.previous_path or file.path
+        base_files[base_path] = file.base_text
+        for symbol in file.changed_symbols:
+            if symbol.get("change") in ("modified", "removed") and symbol.get("name") != "<module>":
+                wanted.append((base_path, str(symbol["name"])))
+    try:
+        async with deps.session_factory() as session:
+            return await load_graph_evidence(session, deps.repository_id, base_files, wanted)
+    except Exception as exc:  # the graph is supporting evidence: never fail the analysis on it
+        logger.warning("Graph evidence failed for analysis %s: %s", deps.analysis_id, type(exc).__name__)
+        return unavailable("The dependency graph could not be read.")
+
+
+def _graph_rows(graph: GraphEvidence, breaking_symbols: set) -> List[Dict[str, Any]]:
+    """Frozen per-analysis snapshot of the graph relationships behind the report."""
+    rows: List[Dict[str, Any]] = []
+    seen = set()
+
+    def add(row: Dict[str, Any]) -> None:
+        key = (row["source_file_path"], row["source_symbol"], row["affected_file_path"], row["affected_symbol"])
+        if key not in seen and len(rows) < MAX_IMPACT_ROWS:
+            seen.add(key)
+            rows.append(row)
+
+    for key, evidence in graph.symbols.items():
+        path, qualified = key.split("::", 1)
+        common = {"source_symbol": qualified[:255], "source_file_path": path[:1024],
+                  "graph_commit_sha": graph.graph_commit, "stale": path in graph.stale_files}
+        # Confirmed calls first: a caller with both a confirmed and a possible call is confirmed.
+        for site in sorted(evidence.callers, key=lambda c: not c.confirmed):
+            impact_type = ("test" if site.is_test else "breaking" if qualified in breaking_symbols and site.confirmed
+                           else "direct" if site.confirmed else "potential")
+            add({**common, "affected_symbol": site.caller[:255], "affected_file_path": site.file_path[:1024],
+                 "impact_type": impact_type, "depth": 1, "relationship_kind": site.relationship,
+                 "resolution": site.resolution, "confidence": site.confidence, "source_line": site.line,
+                 "score": None, "is_test": site.is_test, "affected_kind": site.kind or "module",
+                 "description": None if site.confirmed else "Possible call (inferred or ambiguous), not confirmed."})
+        for item in evidence.indirect + evidence.tests:
+            if item.direct and item.relationship == "CALLS":
+                continue  # already listed as a call site
+            node = item.node
+            add({**common, "affected_symbol": (node.qualified_name or "<module>")[:255],
+                 "affected_file_path": (node.file_path or node.key)[:1024],
+                 "impact_type": "test" if node.is_test else "potential" if item.possible else
+                 ("direct" if item.direct else "indirect"),
+                 "depth": item.depth, "relationship_kind": item.relationship[:30], "resolution": item.resolution,
+                 "confidence": None, "source_line": item.via[-1].line if item.via else None,
+                 "via": [step.model_dump() for step in item.via[-6:]], "score": item.score, "is_test": node.is_test,
+                 "affected_kind": node.kind[:30], "description": item.explanation[:1000]})
+    return rows
+
+
 async def static_checks(state: AnalysisState) -> Dict[str, Any]:
     deps = state["deps"]
     await deps.beat("static_checks", 40)
@@ -287,6 +356,7 @@ async def static_checks(state: AnalysisState) -> Dict[str, Any]:
 
     # Breaking changes: public API differences between merge base and head.
     importers = await _importers(deps, [f.previous_path or f.path for f in changes.files if f.analyzed])
+    graph = await _graph_evidence(deps, changes)
     changed_paths = {f.path for f in changes.files}
     head_texts = {f.path: f.head_text for f in changes.files if f.head_text is not None}
     added_names: Dict[str, str] = {}
@@ -309,16 +379,25 @@ async def static_checks(state: AnalysisState) -> Dict[str, Any]:
             moved_to = added_names.get(change.qualified_name) if change.kind == "removed_symbol" else None
             if moved_to == file.path:
                 moved_to = None
+            evidence = graph.get(base_path, change.qualified_name) if graph.used else None
+            short = change.qualified_name.split(".")[-1]
+            sites = [c for c in (evidence.callers if evidence else [])
+                     if c.file_path != base_path and (c.file_path not in changed_paths or (
+                         head_texts.get(c.file_path) and short in head_texts[c.file_path]))]
+            confirmed_sites = [c for c in sites if c.confirmed]
             if change.kind == "removed_symbol":
                 side, sym = "base", change.base_symbol
             else:
                 side, sym = "head", change.head_symbol or change.base_symbol
-            confirmed = bool(direct) and not moved_to
+            confirmed = bool(direct or confirmed_sites) and not moved_to
             explanation = change.detail + " "
             if direct:
                 explanation += (f"{len(direct)} indexed file(s) import `{top}` from this module: "
                                 f"{', '.join(direct[:5])}{' ...' if len(direct) > 5 else ''}. ")
-            else:
+            if sites:
+                explanation += describe_call_sites(
+                    SymbolEvidence(key=evidence.key, callers=sites, indirect=evidence.indirect), graph, base_path) + " "
+            if not direct and not confirmed_sites:
                 explanation += "No indexed file imports it directly; callers outside the index (other services, " \
                                "published packages, dynamic imports) may still break. "
             if moved_to:
@@ -339,20 +418,26 @@ async def static_checks(state: AnalysisState) -> Dict[str, Any]:
                 confidence_label="high", snippet=snippet))
             breaking_items.append({"ref": ref, "detail": change.detail, "file_path": file.path, "side": side,
                                    "start_line": sym.start_line, "end_line": sym.end_line,
-                                   "symbol": change.qualified_name, "importers": direct})
+                                   "symbol": change.qualified_name, "importers": direct,
+                                   "call_sites": [c.label() for c in confirmed_sites[:10]]})
 
     # Regression risk: changed public symbols that indexed code imports directly.
     breaking_symbols = {item["symbol"] for item in breaking_items}
     regression: List[Tuple[int, FindingDraft]] = []
     impact_rows: List[Dict[str, str]] = []
     for file in changes.files:
-        users = importers.get(file.previous_path or file.path, [])
-        if not users:
+        base_path = file.previous_path or file.path
+        users = importers.get(base_path, [])
+        if not users and not graph.symbols:
             continue
         for symbol in file.changed_symbols:
             name = str(symbol["name"])
             top = name.split(".")[0]
             direct = sorted({imp for imp, imported in users if imported == top})
+            evidence = graph.get(base_path, name) if graph.used else None
+            callers = [c for c in (evidence.confirmed_callers if evidence else []) if c.file_path != base_path]
+            caller_files = sorted({c.file_path for c in callers})
+            dependents = sorted(set(direct) | set(caller_files))
             for importer, imported in users:
                 if len(impact_rows) >= MAX_IMPACT_ROWS:
                     break
@@ -362,30 +447,46 @@ async def static_checks(state: AnalysisState) -> Dict[str, Any]:
                                         "affected_file_path": importer,
                                         "impact_type": "breaking" if name in breaking_symbols else "direct"})
             if (symbol.get("change") != "modified" or not symbol.get("is_public") or name in breaking_symbols
-                    or not direct or symbol.get("side") != "head"):
+                    or not dependents or symbol.get("side") != "head"):
                 continue
             start, end = int(symbol["start_line"]), int(symbol["end_line"])
             hunk = _hunk_id(file, "head", start, end)
-            regression.append((len(direct), FindingDraft(
-                category="regression", severity="medium" if len(direct) >= 5 else "low", kind="potential_risk",
-                title=f"Changed `{name}` is used by {len(direct)} indexed file(s)",
-                explanation=(f"`{name}` was modified and is imported by {', '.join(direct[:5])}"
-                             f"{' ...' if len(direct) > 5 else ''}. Behaviour those callers rely on may change."),
+            explanation = f"`{name}` was modified"
+            if direct:
+                explanation += f" and is imported by {', '.join(direct[:5])}{' ...' if len(direct) > 5 else ''}"
+            explanation += ". "
+            if evidence and callers:
+                explanation += describe_call_sites(
+                    SymbolEvidence(key=evidence.key, callers=callers, indirect=evidence.indirect), graph, base_path) + " "
+            explanation += "Behaviour those callers rely on may change."
+            regression.append((len(dependents), FindingDraft(
+                category="regression", severity="medium" if len(dependents) >= 5 else "low", kind="potential_risk",
+                title=f"Changed `{name}` is used by {len(dependents)} indexed file(s)",
+                explanation=explanation,
                 suggestion="Check the callers' expectations and cover them with tests.",
                 location=FindingLocation(file_path=file.path, side="head", start_line=start, end_line=end,
                                          hunk_id=hunk, symbol=name),
-                evidence_ids=[hunk] if hunk else [], source="static_rule", rule_id="impact.direct-importers",
+                evidence_ids=[hunk] if hunk else [], source="static_rule",
+                rule_id="impact.graph-callers" if caller_files else "impact.direct-importers",
                 confidence_label="high", snippet=file.head_snippet(start, min(end, start + 2)))))
     regression.sort(key=lambda item: -item[0])
     findings.extend(draft for _, draft in regression[:MAX_REGRESSION_FINDINGS])
+    # Graph relationships first (they carry call sites), then the import table.
+    for row in impact_rows:
+        row.update(relationship_kind="IMPORTS", resolution="resolved", depth=1,
+                   graph_commit_sha=graph.graph_commit if graph.used else None)
+    impact_rows = (_graph_rows(graph, breaking_symbols) + impact_rows)[:MAX_IMPACT_ROWS]
 
     categories = {
         "breaking_change": {"status": "completed", "method": "deterministic", "items": len(breaking_items)},
         "regression": {"status": "completed", "method": "deterministic",
-                       "note": None if deps.repo_indexed else "repository not indexed: importers unknown"},
+                       "source": "dependency_graph" if graph.used else "imports",
+                       "note": None if not deps.repo_indexed or graph.used else
+                       f"Dependency graph not used ({graph.reason}); impact estimated from imports only.",
+                       **({} if deps.repo_indexed else {"note": "repository not indexed: importers unknown"})},
     }
     return {"static_findings": findings, "breaking_items": breaking_items,
-            "importers": importers,
+            "importers": importers, "graph": graph,
             "impact_rows": impact_rows, "categories": categories}
 
 
@@ -535,18 +636,31 @@ async def missing_tests_node(state: AnalysisState) -> Dict[str, Any]:
     results = missing_tests(pairs, index, list(pr_tests))
     findings: List[FindingDraft] = []
     by_path = {f.path: f for f in code_files}
+    graph: GraphEvidence = state.get("graph") or unavailable("not loaded")
+    info["graph"] = graph.confidence
     for item in results[:MAX_MISSING_TEST_FINDINGS]:
         file = by_path[item.file_path]
+        evidence = graph.get(file.previous_path or file.path, item.symbol) if graph.used else None
+        graph_tests = sorted({t.node.label + f" ({t.node.file_path})" for t in evidence.tests}) if evidence else []
         hunk = _hunk_id(file, "head", item.start_line, item.end_line)
         examined = (f"Examined {len(index.files)} test file(s)"
                     + (f" ({len(pr_tests)} changed in this PR)" if pr_tests else "")
                     + (f" from the index at commit {deps.index_commit[:12]}" if deps.repo_indexed and deps.index_commit
                        else "") + ".")
-        if item.existing_references:
+        confidence = "high" if not item.existing_references else "medium"
+        if graph_tests and not item.existing_references:
+            title = f"Tests reach `{item.symbol}` through the dependency graph but none were updated in this PR"
+            explanation = (f"`{item.symbol}` was {item.change}. The dependency graph shows existing tests that "
+                           f"reach it: {', '.join(graph_tests[:3])}{' ...' if len(graph_tests) > 3 else ''}. "
+                           f"No test file changed in this PR references it. {examined}")
+            severity, confidence = "low", "medium"
+        elif item.existing_references:
             refs = ", ".join(f"{p}:{l}" for p, l in item.existing_references[:3])
             title = f"Tests reference `{item.symbol}` but none were updated in this PR"
             explanation = (f"`{item.symbol}` was {item.change} and existing tests mention it ({refs}), but no test "
                            f"file changed in this PR references it. {examined}")
+            if graph_tests:
+                explanation += f" The dependency graph confirms tests reach it: {', '.join(graph_tests[:3])}."
             severity = "low"
         else:
             title = f"No test references `{item.symbol}`"
@@ -554,14 +668,17 @@ async def missing_tests_node(state: AnalysisState) -> Dict[str, Any]:
                            f"{examined} Tests may still exercise it indirectly through other functions.")
             if item.conventional_test_files:
                 explanation += f" Conventional test file(s) exist: {', '.join(item.conventional_test_files)}."
+            if evidence is not None:
+                explanation += " No test reaches it through the dependency graph either."
             severity = "medium" if item.change == "added" else "low"
         findings.append(FindingDraft(
             category="missing_test", severity=severity, kind="potential_risk", title=title[:200],
             explanation=explanation, suggestion=f"Add or update a test that exercises `{item.symbol}`.",
             location=FindingLocation(file_path=item.file_path, side="head", start_line=item.start_line,
                                      end_line=item.end_line, hunk_id=hunk, symbol=item.symbol),
-            evidence_ids=[hunk] if hunk else [], source="static_rule", rule_id="tests.no-reference",
-            confidence_label="high" if not item.existing_references else "medium",
+            evidence_ids=[hunk] if hunk else [], source="static_rule",
+            rule_id="tests.graph-not-updated" if graph_tests and not item.existing_references else "tests.no-reference",
+            confidence_label=confidence,
             snippet=file.head_snippet(item.start_line, item.start_line)))
     info["symbols_without_test_changes"] = len(results)
     merged = deduplicate(list(state.get("findings") or []) + findings)
@@ -578,6 +695,10 @@ async def risk_score(state: AnalysisState) -> Dict[str, Any]:
     code = [f for f in changes.files if f.analyzed and not f.is_test]
     public = sum(1 for f in code for s in f.changed_symbols if s.get("is_public") and s["name"] != "<module>")
     importer_files = {p for users in (state.get("importers") or {}).values() for p, _ in users}
+    graph: GraphEvidence = state.get("graph") or unavailable("not loaded")
+    changed = {f.previous_path or f.path for f in changes.files} | {f.path for f in changes.files}
+    callers = {c.caller_key for s in graph.symbols.values() for c in s.confirmed_callers if c.file_path not in changed}
+    indirect = {i.node.key for s in graph.symbols.values() for i in s.indirect if not i.direct} - callers
     risk = assess_risk(
         changed_code_lines=sum(f.additions + f.deletions for f in code), changed_public_symbols=public,
         breaking_changes=len(state.get("breaking_items") or []), importer_files=len(importer_files),
@@ -585,6 +706,8 @@ async def risk_score(state: AnalysisState) -> Dict[str, Any]:
         code_changed_without_tests=bool(code) and not any(f.is_test for f in changes.files),
         skipped_files=sum(1 for f in changes.files if not f.analyzed and f.skip_reason not in (
             "unsupported_language", "excluded_directory", "excluded_pattern", "renamed_only")),
+        direct_callers=len(callers), indirect_dependents=len(indirect), untested_callers=graph.untested_callers,
+        graph_confidence=graph.confidence if deps.repo_indexed else None,
     )
     return {"findings": findings, "dropped_by_limits": dropped, "risk": risk}
 
@@ -686,6 +809,7 @@ def build_stats(state: AnalysisState) -> Dict[str, Any]:
                "model": getattr(deps.review_client, "model", None) if deps.review_client is not None else None,
                "usage": usage or {}},
         "context": state["context"].metadata() if state.get("context") is not None else None,
+        "graph": (state.get("graph") or unavailable("not loaded")).stats(),
         "index": {"indexed": deps.repo_indexed, "commit": deps.index_commit,
                   "matches_merge_base": bool(deps.index_commit) and deps.index_commit == changes.merge_base_sha},
         "duration_seconds": round(time.monotonic() - deps.started, 2),

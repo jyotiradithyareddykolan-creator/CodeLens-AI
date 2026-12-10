@@ -367,7 +367,8 @@ async def get_analysis(
     files = (await db.execute(select(PRAnalysisFile).where(PRAnalysisFile.pr_analysis_id == analysis.id)
                               .order_by(PRAnalysisFile.path))).scalars().all()
     impacts = (await db.execute(select(ImpactRelationship).where(ImpactRelationship.pr_analysis_id == analysis.id)
-                                .order_by(ImpactRelationship.source_file_path, ImpactRelationship.affected_file_path)
+                                .order_by(ImpactRelationship.source_file_path, ImpactRelationship.depth,
+                                          ImpactRelationship.affected_file_path, ImpactRelationship.source_line)
                                 .limit(200))).scalars().all()
     counts = await finding_counts(db, [analysis.id])
     summary = summarize_analysis(analysis, pr, counts.get(analysis.id))

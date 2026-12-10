@@ -17,7 +17,7 @@ const navigationItems = [
   { name: 'Repositories', href: '/repositories', icon: GitBranch },
   { name: 'Codebase Chat', href: '/chat', icon: MessageSquareCode },
   { name: 'Pull Requests', href: '/pull-requests', icon: GitPullRequest },
-  { name: 'Impact Analysis', href: '/impact', icon: Network },
+  { name: 'Dependency Analysis', href: '/impact', icon: Network },
   { name: 'Review History', href: '/history', icon: History },
   { name: 'Settings', href: '/settings', icon: Settings },
 ];
