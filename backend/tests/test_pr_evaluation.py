@@ -120,3 +120,34 @@ async def test_case_clean_refactor_has_no_confirmed_findings(db_session, session
     assert [f for f in findings if f.kind == "confirmed_issue"] == []
     assert not [f for f in findings if f.category in ("bug", "security", "performance", "breaking_change")]
     assert row.risk_level == "low"
+
+
+# ------------------------------------------------------------------ Phase 6: dependency graph cases
+
+@pytest.mark.asyncio
+async def test_case_graph_finds_module_attribute_call_site(db_session, session_factory):
+    """`import app.billing` + `app.billing.charge(...)`: no importer names `charge`, but the
+    graph resolves the call, so the signature change is a confirmed issue with its call site."""
+    base = {"app/billing.py": "def charge(amount):\n    return amount\n",
+            "app/checkout.py": "import app.billing\n\n\ndef pay(total):\n    return app.billing.charge(total)\n"}
+    head = dict(base)
+    head["app/billing.py"] = "def charge(amount, currency):\n    return amount\n"
+    findings, row = await analyse(db_session, session_factory, base, head)
+    breaking = [f for f in findings if f.category == "breaking_change"]
+    assert len(breaking) == 1 and breaking[0].kind == "confirmed_issue"
+    assert "`pay` (app/checkout.py:5)" in breaking[0].description
+    assert row.stats["graph"]["used"]
+
+
+@pytest.mark.asyncio
+async def test_case_inferred_caller_stays_a_potential_risk(db_session, session_factory):
+    """A call through an untyped parameter is only *inferred*: reported as possible, never confirmed."""
+    base = {"app/store.py": "class Store:\n    def flush_all(self, force):\n        return force\n",
+            "app/jobs.py": "def nightly(store):\n    return store.flush_all(True)\n"}
+    head = dict(base)
+    head["app/store.py"] = "class Store:\n    def flush_all(self, force, wait):\n        return force\n"
+    findings, _ = await analyse(db_session, session_factory, base, head)
+    breaking = [f for f in findings if f.category == "breaking_change"]
+    assert len(breaking) == 1 and breaking[0].kind == "potential_risk"
+    assert "possible call site(s)" in breaking[0].description and "`nightly` (app/jobs.py:2)" in breaking[0].description
+    assert "not confirmed" in breaking[0].description

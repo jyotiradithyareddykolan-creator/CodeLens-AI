@@ -135,6 +135,19 @@ class ImpactResponse(BaseModel):
     affected_symbol: str
     affected_file_path: str
     impact_type: str
+    description: Optional[str] = None
+    # Phase 6: graph evidence frozen with the analysis (None for import-only rows).
+    depth: Optional[int] = None
+    relationship_kind: Optional[str] = None
+    resolution: Optional[str] = None
+    confidence: Optional[str] = None
+    source_line: Optional[int] = None
+    via: Optional[List[Dict[str, Any]]] = None
+    score: Optional[float] = None
+    is_test: bool = False
+    affected_kind: Optional[str] = None
+    graph_commit_sha: Optional[str] = None
+    stale: bool = False
 
 
 class AnalysisResponse(AnalysisSummary):

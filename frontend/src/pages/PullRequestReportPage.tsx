@@ -7,6 +7,7 @@ import { AnalysisReport, AnalysisSummary, Finding, FindingCategory, FindingKind,
 import { Markdown } from '../components/chat/Markdown';
 import { DiffViewer } from '../components/pull-requests/DiffViewer';
 import { FindingCard } from '../components/pull-requests/FindingCard';
+import { PRImpactPanel } from '../components/pull-requests/PRImpactPanel';
 import {
   CATEGORIES, CATEGORY_LABEL, PHASE_LABEL, RiskBadge, SEVERITIES, SKIP_REASON_LABEL, StatusBadge, formatDate, isActive, shortSha,
 } from '../components/pull-requests/labels';
@@ -357,35 +358,7 @@ export const PullRequestReportPage: React.FC = () => {
             <FileExplorer report={rep} findings={all} selected={selectedFile} onSelect={setSelectedFile} />
           </section>
 
-          <section className="space-y-2">
-            <h3 className="text-sm font-semibold text-white">Affected importers</h3>
-            {stats?.regression_explanation && <p className="text-xs text-slate-300">{stats.regression_explanation}</p>}
-            {rep.impacts.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                {stats?.index?.indexed ? 'No indexed file imports the changed code.' : 'Index the repository to see which files import the changed code.'}
-              </p>
-            ) : (
-              <div className="rounded-xl border border-slate-800 overflow-x-auto">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="bg-slate-900 text-slate-400">
-                    <tr><th className="px-3 py-2 font-medium">Changed</th><th className="px-3 py-2 font-medium">Imported by</th><th className="px-3 py-2 font-medium">Impact</th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800 font-mono">
-                    {rep.impacts.map((i, n) => (
-                      <tr key={n} className="text-slate-300">
-                        <td className="px-3 py-1.5">{i.source_file_path} · {i.source_symbol}</td>
-                        <td className="px-3 py-1.5">{i.affected_file_path}</td>
-                        <td className={`px-3 py-1.5 ${i.impact_type === 'breaking' ? 'text-rose-300' : 'text-slate-400'}`}>{i.impact_type}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {stats?.index?.indexed && !stats.index.matches_merge_base && (
-              <p className="text-[10px] text-slate-500">The index is at {shortSha(stats.index.commit)}, not the PR&apos;s merge base; importer data may be slightly stale.</p>
-            )}
-          </section>
+          <PRImpactPanel repositoryId={data.repository_id} impacts={rep.impacts} stats={stats} />
         </>
       )}
     </div>

@@ -187,7 +187,35 @@ export interface Impact {
   source_file_path: string;
   affected_symbol: string;
   affected_file_path: string;
-  impact_type: string;
+  impact_type: string; // direct | indirect | breaking | potential | test
+  description?: string | null;
+  // Phase 6: dependency-graph evidence frozen with the analysis (null for import-only rows).
+  depth?: number | null;
+  relationship_kind?: string | null;
+  resolution?: string | null;
+  confidence?: string | null;
+  source_line?: number | null;
+  via?: { source: string; target: string; relationship: string; resolution: string; file_path?: string | null; line?: number | null }[] | null;
+  score?: number | null;
+  is_test?: boolean;
+  affected_kind?: string | null;
+  graph_commit_sha?: string | null;
+  stale?: boolean;
+}
+
+export interface GraphEvidenceStats {
+  used: boolean;
+  fallback: string | null;
+  reason: string | null;
+  commit: string | null;
+  confidence: 'current' | 'stale' | 'unavailable';
+  stale_files: string[];
+  call_sites: number;
+  possible_call_sites: number;
+  indirect_dependents: number;
+  tests_reaching: number;
+  untested_callers: number;
+  truncated: boolean;
 }
 
 export interface CategoryStatus {
@@ -212,6 +240,7 @@ export interface AnalysisStats {
   tests?: { status?: string; reason?: string };
   ai?: { enabled: boolean; disabled_reason: string | null; model: string | null };
   index?: { indexed: boolean; commit: string | null; matches_merge_base: boolean };
+  graph?: GraphEvidenceStats;
   duration_seconds?: number;
 }
 
@@ -447,4 +476,166 @@ export interface SourceFile {
   line_count: number;
   content: string;
   chunks: { chunk_id: string; start_line: number; end_line: number; symbol?: string | null; chunk_type: string }[];
+}
+
+// ---------------------------------------------------------------- dependency graph (Phase 6)
+
+export type GraphStatus = 'none' | 'ready' | 'needs_rebuild' | 'building' | 'stale';
+export type EdgeResolution = 'resolved' | 'inferred' | 'ambiguous' | 'unresolved' | 'external' | 'dynamic';
+
+export interface GraphNodeData {
+  key: string;
+  kind: string; // file | module | function | method | class | interface | ...
+  label: string;
+  file_path?: string | null;
+  qualified_name?: string | null;
+  module?: string | null;
+  language?: string | null;
+  start_line?: number | null;
+  end_line?: number | null;
+  signature?: string | null;
+  is_test: boolean;
+  is_exported: boolean;
+  fan_in?: number | null;
+  fan_out?: number | null;
+  member_count?: number | null;
+}
+
+export interface GraphEdgeData {
+  id: string;
+  source: string;
+  target: string;
+  type: string; // IMPORTS | REEXPORTS | CALLS | INHERITS | IMPLEMENTS | CONTAINS | DEPENDS_ON
+  resolution: EdgeResolution;
+  confidence?: string | null;
+  possible: boolean;
+  count: number;
+  line?: number | null;
+  candidates?: string[] | null;
+}
+
+export interface GraphStatusInfo {
+  repository_id: string;
+  status: GraphStatus;
+  stored_status: string;
+  is_current: boolean;
+  graph_commit_sha?: string | null;
+  last_indexed_commit?: string | null;
+  graph_version?: number | null;
+  current_version: number;
+  built_at?: string | null;
+  stats?: {
+    files?: number;
+    symbols?: number;
+    test_files?: number;
+    edges?: Record<string, Record<string, number>>;
+    import_cycles?: string[][];
+    central_files?: { path: string; dependents: number }[];
+    mode?: string;
+  } | null;
+  active_job?: { id: string; status: string; trigger: string; progress: number } | null;
+  message: string;
+}
+
+export interface Subgraph {
+  graph_commit_sha?: string | null;
+  graph_status: string;
+  center?: string | null;
+  nodes: GraphNodeData[];
+  edges: GraphEdgeData[];
+  truncated: boolean;
+  hidden: Record<string, number>;
+}
+
+export interface GraphOverview extends Subgraph {
+  level: string;
+  total_files: number;
+  cycles: string[][];
+}
+
+export interface GraphSearchResult {
+  graph_commit_sha?: string | null;
+  graph_status: string;
+  items: GraphNodeData[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export interface GraphRelation {
+  node?: GraphNodeData | null;
+  target_name?: string | null;
+  relationship: string;
+  resolution: EdgeResolution;
+  confidence?: string | null;
+  possible: boolean;
+  call_form?: string | null;
+  file_path?: string | null;
+  line?: number | null;
+  column?: number | null;
+  depth: number;
+  candidates?: string[] | null;
+  explanation?: string | null;
+}
+
+export interface GraphRelations {
+  graph_commit_sha?: string | null;
+  graph_status: string;
+  node: GraphNodeData;
+  items: GraphRelation[];
+  total: number;
+  offset: number;
+  limit: number;
+  truncated: boolean;
+}
+
+export interface ImpactStep {
+  source: string;
+  target: string;
+  relationship: string;
+  resolution: string;
+  file_path?: string | null;
+  line?: number | null;
+  name?: string | null;
+}
+
+export interface ImpactItem {
+  node: GraphNodeData;
+  depth: number;
+  direct: boolean;
+  score: number;
+  relationship: string;
+  resolution: string;
+  possible: boolean;
+  via: ImpactStep[];
+  explanation: string;
+  test_relation?: string | null;
+}
+
+export interface ImpactGroup {
+  key: string;
+  label: string;
+  count: number;
+  direct: number;
+  min_depth: number;
+}
+
+export interface ImpactResult {
+  graph_commit_sha?: string | null;
+  graph_status: string;
+  targets: GraphNodeData[];
+  items: ImpactItem[];
+  tests: ImpactItem[];
+  files: ImpactGroup[];
+  modules: ImpactGroup[];
+  classes: ImpactGroup[];
+  cycles: string[][];
+  truncated: boolean;
+  counts: Record<string, number>;
+  limits: Record<string, number>;
+}
+
+export interface ImpactTargetInput {
+  file_path: string;
+  qualified_name?: string | null;
 }

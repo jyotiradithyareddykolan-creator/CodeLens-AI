@@ -74,3 +74,6 @@ search_rate_limiter = FixedWindowRateLimiter("search", settings.SEARCH_RATE_LIMI
 # Manual PR analyses (each may call Gemini several times) and PR syncs (GitHub API).
 pr_analysis_rate_limiter = FixedWindowRateLimiter("pr_analysis", settings.PR_ANALYSIS_RATE_LIMIT_PER_MINUTE, 60)
 pr_sync_rate_limiter = FixedWindowRateLimiter("pr_sync", settings.PR_SYNC_RATE_LIMIT_PER_MINUTE, 60)
+# Graph rebuilds re-parse the whole repository; graph queries are bounded but not free.
+graph_rebuild_rate_limiter = FixedWindowRateLimiter("graph_rebuild", settings.GRAPH_REBUILD_RATE_LIMIT_PER_MINUTE, 60)
+graph_query_rate_limiter = FixedWindowRateLimiter("graph_query", settings.GRAPH_QUERY_RATE_LIMIT_PER_MINUTE, 60)

@@ -36,6 +36,10 @@ class IndexedFile(Base, TimestampMixin):
     # generated, ...). Excluded files have no chunks/symbols; the row remembers the
     # blob so unchanged excluded files are not downloaded again.
     skip_reason: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    # Phase 6: test file (path convention) and the file's export table, used to resolve
+    # imports through aliases, default exports and barrel files.
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    export_map: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
 
     # Relationships
     repository: Mapped["Repository"] = relationship("Repository", back_populates="indexed_files")
@@ -146,19 +150,48 @@ class Dependency(Base, TimestampMixin):
     target_file_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         GUID(), ForeignKey("indexed_files.id", ondelete="SET NULL"), nullable=True
     )
-    # For IMPORTS: source_name = local binding, target_name = module specifier.
+    # IMPORTS: source_name = local binding, target_name = module specifier,
+    #   imported_name = name taken from the module.
+    # REEXPORTS: source_name = public name, target_name = module, imported_name = name
+    #   in that module ("*" for `export *`).
+    # CALLS: source_name = caller qualified name ("<module>" at module level),
+    #   target_name = callee as written, imported_name = import binding it starts with.
+    # INHERITS / IMPLEMENTS: source_name = class, target_name = base as written.
     source_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    target_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_name: Mapped[str] = mapped_column(String(512), nullable=False)
     relationship_type: Mapped[str] = mapped_column(
         String(50), index=True, nullable=False
-    )  # IMPORTS, CALLS, DEFINES, INHERITS, IMPLEMENTS, USES
+    )  # IMPORTS, REEXPORTS, CALLS, INHERITS, IMPLEMENTS
     imported_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     line: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # Repository path the import resolves to (None for external packages / unresolved).
     target_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
+    # Phase 6 graph metadata.
+    source_column: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    call_form: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    # resolved | inferred | ambiguous | unresolved | external | dynamic
+    resolution: Mapped[str] = mapped_column(String(20), default="unresolved", server_default="unresolved",
+                                            nullable=False)
+    confidence: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)  # high | medium | low
+    # Stable identity of the target symbol (with target_path): survives re-indexing.
+    target_qualified_name: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    # Ambiguous edges: up to 5 "path::qualified_name" candidates.
+    candidates: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    # Extraction details needed to re-resolve without re-parsing (receiver, name, ...).
+    site_info: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
+    is_test_source: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"),
+                                                 nullable=False)
 
     # Relationships
     repository: Mapped["Repository"] = relationship("Repository", back_populates="dependencies")
+
+    __table_args__ = (
+        Index("ix_dependencies_repo_type_target_symbol", "repository_id", "relationship_type", "target_symbol_id"),
+        Index("ix_dependencies_repo_type_target_file", "repository_id", "relationship_type", "target_file_id"),
+        Index("ix_dependencies_source_symbol_id", "source_symbol_id"),
+        Index("ix_dependencies_repo_resolution", "repository_id", "resolution"),
+        Index("ix_dependencies_repo_target_qname", "repository_id", "target_qualified_name"),
+    )
 
 
 _embedding_indexes = ()

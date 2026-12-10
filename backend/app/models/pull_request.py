@@ -205,8 +205,20 @@ class ImpactRelationship(Base, TimestampMixin):
     affected_file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
     impact_type: Mapped[str] = mapped_column(
         String(50), nullable=False
-    )  # direct, indirect, breaking, potential
+    )  # direct, indirect, breaking, potential, test
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Phase 6: frozen graph evidence for this report (the repository graph moves on).
+    depth: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    relationship_kind: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)  # CALLS, IMPORTS, ...
+    resolution: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    confidence: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    source_line: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    via: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)  # path steps from the change
+    score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    affected_kind: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    graph_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    stale: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
 
     # Relationships
     analysis: Mapped["PRAnalysis"] = relationship("PRAnalysis", back_populates="impact_relationships")

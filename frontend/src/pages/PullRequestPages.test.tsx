@@ -232,6 +232,44 @@ describe('PullRequestReportPage', () => {
     expect(screen.getByText('No findings match these filters.')).toBeTruthy();
   });
 
+  it('shows graph call sites, possible calls and a link to Dependency Analysis', async () => {
+    const base = report();
+    api.report.mockResolvedValue(report({
+      stats: { ...base.stats, graph: { used: true, fallback: null, reason: null, commit: 'c'.repeat(40), confidence: 'current', stale_files: [],
+        call_sites: 1, possible_call_sites: 1, indirect_dependents: 2, tests_reaching: 1, untested_callers: 1, truncated: false } },
+      impacts: [
+        { source_symbol: 'format_name', source_file_path: 'app/service.py', affected_symbol: 'handler', affected_file_path: 'app/api.py',
+          impact_type: 'breaking', relationship_kind: 'CALLS', resolution: 'resolved', depth: 1, source_line: 5, is_test: false },
+        { source_symbol: 'format_name', source_file_path: 'app/service.py', affected_symbol: 'render', affected_file_path: 'app/view.py',
+          impact_type: 'potential', relationship_kind: 'CALLS', resolution: 'inferred', depth: 1, source_line: 9, is_test: false },
+        { source_symbol: 'format_name', source_file_path: 'app/service.py', affected_symbol: 'test_handler', affected_file_path: 'tests/test_api.py',
+          impact_type: 'test', relationship_kind: 'CALLS', resolution: 'resolved', depth: 2, source_line: 3, is_test: true },
+      ],
+    }));
+    renderAt('/pull-requests/pr-1');
+    const panel = await screen.findByRole('region', { name: 'Impact' });
+    expect(within(panel).getByText(/dependency graph @ cccccc/)).toBeTruthy();
+    expect(within(panel).getByText(/1 confirmed call site\(s\), 1 possible \(inferred or ambiguous, not confirmed\)/)).toBeTruthy();
+    expect(within(panel).getByText('app/api.py:5')).toBeTruthy();
+    expect(within(panel).getByText(/inferred \(possible\)/)).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: 'tests' }));
+    expect(within(panel).getByText('test_handler')).toBeTruthy();
+    expect(within(panel).queryByText('handler')).toBeNull();
+    const link = within(panel).getByRole('link', { name: 'format_name' });
+    expect(link.getAttribute('href')).toBe('/impact?repo=repo-1&path=app%2Fservice.py&impact=1&symbol=format_name');
+  });
+
+  it('labels an import-only fallback', async () => {
+    const base = report();
+    api.report.mockResolvedValue(report({
+      stats: { ...base.stats, graph: { used: false, fallback: 'imports', reason: 'No dependency graph has been built.', commit: null,
+        confidence: 'unavailable', stale_files: [], call_sites: 0, possible_call_sites: 0, indirect_dependents: 0, tests_reaching: 0,
+        untested_callers: 0, truncated: false } },
+    }));
+    renderAt('/pull-requests/pr-1');
+    expect(await screen.findByText('imports only: No dependency graph has been built.')).toBeTruthy();
+  });
+
   it('warns when the report is for an older commit', async () => {
     api.report.mockResolvedValue(report({ is_current: false, superseded_by_newer_commits: true, current_head_sha: 'd'.repeat(40) }));
     renderAt('/pull-requests/pr-1');

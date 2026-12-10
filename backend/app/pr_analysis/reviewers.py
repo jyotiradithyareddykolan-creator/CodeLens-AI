@@ -190,7 +190,10 @@ def build_impact_prompt(items: Sequence[Dict[str, Any]], importers: Dict[str, Li
                         index_commit: Optional[str]) -> str:
     hunks, ids, omitted = render_hunks(changes, budget=max(2000, settings.PR_ANALYSIS_DIFF_TOKEN_BUDGET // 2))
     item_lines = "\n".join(f"{i['ref']}: {neutralize(i['detail'])} ({i['file_path']}, {i['side']} lines "
-                           f"{i['start_line']}-{i['end_line']})" for i in items) or "(none)"
+                           f"{i['start_line']}-{i['end_line']})"
+                           + (f"; call sites (dependency graph): {neutralize(', '.join(i['call_sites'][:5]))}"
+                              if i.get("call_sites") else "")
+                           for i in items) or "(none)"
     importer_lines = "\n".join(f"{neutralize(path)} is imported by: {', '.join(neutralize(p) for p in users[:8])}"
                                for path, users in importers.items() if users) or "(no importers in the index)"
     return (f"{_pr_block(title, description)}\n\n<breaking>\n{item_lines}\n</breaking>\n\n"

@@ -28,6 +28,13 @@ import {
   ConversationDetail,
   ConversationSummary,
   SourceFile,
+  GraphOverview,
+  GraphRelations,
+  GraphSearchResult,
+  GraphStatusInfo,
+  ImpactResult,
+  ImpactTargetInput,
+  Subgraph,
 } from '../types';
 
 const TOKEN_STORAGE_KEY = 'codelens_session_token';
@@ -184,6 +191,88 @@ export const indexingApi = {
   },
   chunks: async (repoId: string, fileId: string): Promise<ChunkInfo[]> => {
     const res = await api.get<ChunkInfo[]>(`/api/repositories/${repoId}/index/files/${fileId}/chunks`);
+    return res.data;
+  },
+};
+
+export interface NeighborhoodParams {
+  path: string;
+  qualifiedName?: string | null;
+  direction?: 'up' | 'down' | 'both';
+  depth?: number;
+  types?: string[];
+  includePossible?: boolean;
+  limit?: number;
+}
+
+/** Repeated query parameters as FastAPI expects them (types=A&types=B). */
+function graphParams(params: Record<string, unknown>): URLSearchParams {
+  const out = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === '') return;
+    if (Array.isArray(value)) value.forEach((v) => out.append(key, String(v)));
+    else out.append(key, String(value));
+  });
+  return out;
+}
+
+export const graphApi = {
+  status: async (repoId: string): Promise<GraphStatusInfo> => {
+    const res = await api.get<GraphStatusInfo>(`/api/repositories/${repoId}/graph/status`);
+    return res.data;
+  },
+  rebuild: async (repoId: string): Promise<IndexingJob> => {
+    const res = await api.post<IndexingJob>(`/api/repositories/${repoId}/graph/rebuild`);
+    return res.data;
+  },
+  overview: async (repoId: string, level: 'module' | 'file' = 'module', limit = 60): Promise<GraphOverview> => {
+    const res = await api.get<GraphOverview>(`/api/repositories/${repoId}/graph/overview`, { params: { level, limit } });
+    return res.data;
+  },
+  search: async (repoId: string, q: string, kind?: string, limit = 20): Promise<GraphSearchResult> => {
+    const res = await api.get<GraphSearchResult>(`/api/repositories/${repoId}/graph/search`, {
+      params: graphParams({ q, kind, limit }),
+    });
+    return res.data;
+  },
+  neighborhood: async (repoId: string, p: NeighborhoodParams): Promise<Subgraph> => {
+    const res = await api.get<Subgraph>(`/api/repositories/${repoId}/graph/neighborhood`, {
+      params: graphParams({
+        path: p.path, qualified_name: p.qualifiedName, direction: p.direction, depth: p.depth, types: p.types,
+        include_possible: p.includePossible, limit: p.limit,
+      }),
+    });
+    return res.data;
+  },
+  callers: async (repoId: string, path: string, qualifiedName: string, includePossible = true, offset = 0, limit = 50): Promise<GraphRelations> => {
+    const res = await api.get<GraphRelations>(`/api/repositories/${repoId}/graph/callers`, {
+      params: graphParams({ path, qualified_name: qualifiedName, include_possible: includePossible, offset, limit }),
+    });
+    return res.data;
+  },
+  callees: async (repoId: string, path: string, qualifiedName?: string | null, offset = 0, limit = 50): Promise<GraphRelations> => {
+    const res = await api.get<GraphRelations>(`/api/repositories/${repoId}/graph/callees`, {
+      params: graphParams({ path, qualified_name: qualifiedName, offset, limit }),
+    });
+    return res.data;
+  },
+  dependents: async (repoId: string, path: string, depth = 1, offset = 0, limit = 50): Promise<GraphRelations> => {
+    const res = await api.get<GraphRelations>(`/api/repositories/${repoId}/graph/dependents`, {
+      params: graphParams({ path, depth, offset, limit }),
+    });
+    return res.data;
+  },
+  impact: async (
+    repoId: string,
+    targets: ImpactTargetInput[],
+    options: { depth?: number; includePossible?: boolean; includeTests?: boolean } = {},
+  ): Promise<ImpactResult> => {
+    const res = await api.post<ImpactResult>(`/api/repositories/${repoId}/graph/impact`, {
+      targets,
+      depth: options.depth ?? 3,
+      include_possible: options.includePossible ?? true,
+      include_tests: options.includeTests ?? true,
+    });
     return res.data;
   },
 };

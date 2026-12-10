@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     PR_ANALYSIS_LLM_ENABLED: bool = True
     PR_ANALYSIS_DIFF_TOKEN_BUDGET: int = 12000  # changed code sent to each reviewer
     PR_ANALYSIS_CONTEXT_TOKEN_BUDGET: int = 3000  # repository context per reviewer
+    # Dependency graph (Phase 6). The graph is built while indexing; rebuild = full re-index job.
+    GRAPH_REBUILD_RATE_LIMIT_PER_MINUTE: int = 2  # manual graph rebuilds per user
+    GRAPH_QUERY_RATE_LIMIT_PER_MINUTE: int = 120  # graph explorer / impact requests per user
 
     @field_validator("GEMINI_LLM_MODEL", mode="before")
     @classmethod

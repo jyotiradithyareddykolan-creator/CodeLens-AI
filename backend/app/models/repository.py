@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
-from typing import List, Optional
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
+from typing import Any, List, Optional
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.session import Base
@@ -37,6 +37,13 @@ class Repository(Base, TimestampMixin):
     last_indexed_commit: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     total_files: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_chunks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Phase 6 dependency graph: none | ready | needs_rebuild. The graph always belongs to
+    # graph_commit_sha (written in the same transaction as the indexed snapshot).
+    graph_status: Mapped[str] = mapped_column(String(20), default="none", server_default="none", nullable=False)
+    graph_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    graph_commit_sha: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    graph_built_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    graph_stats: Mapped[Optional[Any]] = mapped_column(JSON, nullable=True)
 
     # Relationships
     installation: Mapped["GitHubInstallation"] = relationship("GitHubInstallation", back_populates="repositories")

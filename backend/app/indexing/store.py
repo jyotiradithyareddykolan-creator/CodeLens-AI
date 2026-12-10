@@ -24,9 +24,11 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from sqlalchemy import Float, and_, bindparam, delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.graph.build import export_map_for, graph_rows, update_graph
 from app.indexing.chunking import Chunk
 from app.indexing.dependencies import PathIndex, resolve_import
 from app.indexing.parsing import ParseResult
+from app.pr_analysis.tests_map import is_test_path
 from app.models import (
     ChunkEmbedding,
     CodeChunk,
@@ -38,6 +40,9 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Import-like relationships whose target is a module specifier resolved to a path.
+_MODULE_LINKS = ("IMPORTS", "REEXPORTS")
 
 _KEY_BATCH = 500
 
@@ -169,6 +174,12 @@ async def _delete_file_rows(session: AsyncSession, file_ids: Sequence[uuid.UUID]
         await session.execute(
             update(Dependency).where(Dependency.target_file_id.in_(batch)).values(target_file_id=None)
         )
+        # Inbound graph edges lose their target symbol (re-resolved by the graph build).
+        await session.execute(
+            update(Dependency)
+            .where(Dependency.target_symbol_id.in_(select(CodeSymbol.id).where(CodeSymbol.file_id.in_(batch))))
+            .values(target_symbol_id=None)
+        )
         await session.execute(delete(CodeChunk).where(CodeChunk.file_id.in_(batch)))
         await session.execute(delete(CodeSymbol).where(CodeSymbol.file_id.in_(batch)))
 
@@ -227,8 +238,9 @@ async def _insert(session: AsyncSession, model, rows: List[dict]) -> None:
         await session.execute(insert(model), list(batch))
 
 
-async def refresh_dependency_targets(session: AsyncSession, repository_id: uuid.UUID) -> int:
-    """Re-resolve every import of the repository against its current file paths."""
+async def refresh_dependency_targets(session: AsyncSession, repository_id: uuid.UUID) -> Set[uuid.UUID]:
+    """Re-resolve every import and re-export of the repository against its current file
+    paths. Returns the importing files whose targets changed."""
     paths = (
         await session.execute(select(IndexedFile.file_path).where(
             IndexedFile.repository_id == repository_id, IndexedFile.skip_reason.is_(None)))
@@ -237,16 +249,24 @@ async def refresh_dependency_targets(session: AsyncSession, repository_id: uuid.
     rows = (
         await session.execute(
             select(Dependency.id, Dependency.target_name, Dependency.imported_name, Dependency.target_path,
+                   Dependency.resolution, Dependency.relationship_type, Dependency.source_file_id,
                    IndexedFile.file_path, IndexedFile.language)
             .join(IndexedFile, IndexedFile.id == Dependency.source_file_id)
-            .where(Dependency.repository_id == repository_id, Dependency.relationship_type == "IMPORTS")
+            .where(Dependency.repository_id == repository_id, Dependency.relationship_type.in_(_MODULE_LINKS))
         )
     ).all()
     changes = []
-    for dep_id, module, imported, current, importer, language in rows:
-        target = resolve_import(importer, language, module, imported, index)
-        if target != current:
-            changes.append({"id": dep_id, "target_path": target})
+    changed_importers: Set[uuid.UUID] = set()
+    for dep_id, module, imported, current, resolution, kind, source_file, importer, language in rows:
+        lookup = None if kind == "REEXPORTS" else imported
+        target = resolve_import(importer, language, module, lookup, index)
+        state = "resolved" if target else (
+            "unresolved" if module.startswith(".") or module.startswith("@/") else "external")
+        if target != current or state != resolution:
+            changes.append({"id": dep_id, "target_path": target, "resolution": state,
+                            "confidence": "high" if target else None})
+            if target != current:
+                changed_importers.add(source_file)
     for batch in _batched(changes, 1000):
         await session.execute(update(Dependency), list(batch))
     target_id = (
@@ -258,7 +278,7 @@ async def refresh_dependency_targets(session: AsyncSession, repository_id: uuid.
     await session.execute(
         update(Dependency).where(Dependency.repository_id == repository_id).values(target_file_id=target_id)
     )
-    return len(changes)
+    return changed_importers
 
 
 async def apply_snapshot(
@@ -282,6 +302,13 @@ async def apply_snapshot(
     }
 
     removed_ids = [files[p].id for p in deleted_paths if p in files]
+    # Names of symbols that may disappear (graph: unresolved sites to re-check).
+    replaced_ids = removed_ids + [files[d.path].id for d in upserts if d.path in files] + [
+        files[s.path].id for s in skipped if s.path in files]
+    changed_names: Set[str] = set()
+    for batch in _batched(replaced_ids, _KEY_BATCH):
+        changed_names.update((await session.execute(
+            select(CodeSymbol.name).where(CodeSymbol.file_id.in_(batch)))).scalars())
     await _delete_file_rows(session, removed_ids)
     for batch in _batched(removed_ids, _KEY_BATCH):
         await session.execute(delete(IndexedFile).where(IndexedFile.id.in_(batch)))
@@ -304,6 +331,8 @@ async def apply_snapshot(
         record.has_parse_errors = data.parse.has_errors
         record.is_deleted = False
         record.skip_reason = None
+        record.is_test = is_test_path(data.path)
+        record.export_map = export_map_for(data.parse)
     for item in skipped:
         record = files.get(item.path)
         if record is None:
@@ -319,14 +348,22 @@ async def apply_snapshot(
         record.line_count = 0
         record.has_parse_errors = False
         record.skip_reason = item.reason
+        record.is_test = is_test_path(item.path)
+        record.export_map = None
     await session.flush()
     await _delete_file_rows(session, changed_ids)
 
     for data in upserts:
         file_id = files[data.path].id
-        new_rows["symbols"] += _symbol_rows(repository_id, file_id, data.parse)
+        symbol_rows = _symbol_rows(repository_id, file_id, data.parse)
+        symbol_ids: Dict[str, uuid.UUID] = {}
+        for row in symbol_rows:
+            symbol_ids.setdefault(row["qualified_name"], row["id"])
+            changed_names.add(row["name"])
+        new_rows["symbols"] += symbol_rows
         new_rows["chunks"] += _chunk_rows(repository_id, file_id, commit_sha, data.chunks, data.embedding_keys)
         new_rows["deps"] += _dependency_rows(repository_id, file_id, data.parse)
+        new_rows["deps"] += graph_rows(repository_id, file_id, files[data.path].is_test, data.parse, symbol_ids)
     await _insert(session, CodeSymbol, new_rows["symbols"])
     await _insert(session, CodeChunk, new_rows["chunks"])
     await _insert(session, Dependency, new_rows["deps"])
@@ -338,7 +375,20 @@ async def apply_snapshot(
     await session.execute(
         update(CodeChunk).where(CodeChunk.repository_id == repository_id).values(commit_sha=commit_sha)
     )
-    await refresh_dependency_targets(session, repository_id)
+    changed_importers = await refresh_dependency_targets(session, repository_id)
+
+    # Dependency graph for this snapshot (same transaction: never a mix of commits).
+    upsert_paths = {d.path for d in upserts}
+    current_paths = {p for p, f in files.items() if f.skip_reason is None and p not in set(deleted_paths)}
+    await update_graph(
+        session, repository_id, commit_sha,
+        touched_paths=upsert_paths | set(deleted_paths) | {s.path for s in skipped},
+        new_file_ids={files[p].id for p in upsert_paths},
+        importer_file_ids=changed_importers,
+        changed_names=changed_names,
+        all_files_parsed=bool(current_paths) and current_paths <= upsert_paths,
+        truncated_files=sum(1 for d in upserts if d.parse.calls_truncated),
+    )
 
     referenced = select(CodeChunk.embedding_key).where(
         CodeChunk.repository_id == repository_id, CodeChunk.embedding_key.is_not(None)
