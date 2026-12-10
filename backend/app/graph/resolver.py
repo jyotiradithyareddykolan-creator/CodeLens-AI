@@ -428,7 +428,9 @@ def resolve_call(model: RepoModel, file: FileRec, caller: Optional[str], callee:
 
     segments = callee.split(".")
     if not all(segment.isidentifier() or segment.replace("$", "").isidentifier() for segment in segments):
-        return Resolution("unresolved")  # receiver is an expression (call result, subscript)
+        # The receiver is an expression (call result, subscript): its type is unknown, exactly like an
+        # untyped local, so a method call gets the same name-based inference (never confirmed).
+        return model.infer_method(name) if form == "method" and name.isidentifier() else Resolution("unresolved")
     if len(segments) == 1:
         return _as_resolution(model.name_in_scope(file, caller, segments[0]))
 

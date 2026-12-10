@@ -75,6 +75,15 @@ class SymbolEvidence:
     def possible_callers(self) -> List[CallSite]:
         return [c for c in self.callers if not c.confirmed]
 
+    @property
+    def confirmed_tests(self) -> List[ImpactItem]:
+        """Tests whose whole path to the symbol is confirmed (no inferred/ambiguous/override step)."""
+        return [t for t in self.tests if not t.possible]
+
+    @property
+    def possible_tests(self) -> List[ImpactItem]:
+        return [t for t in self.tests if t.possible]
+
 
 @dataclass
 class GraphEvidence:
@@ -105,7 +114,9 @@ class GraphEvidence:
             "symbols": len(self.symbols), "call_sites": sum(1 for c in callers if c.confirmed),
             "possible_call_sites": sum(1 for c in callers if not c.confirmed),
             "indirect_dependents": len({i.node.key for s in self.symbols.values() for i in s.indirect}),
-            "tests_reaching": len({t.node.key for s in self.symbols.values() for t in s.tests}),
+            "tests_reaching": len({t.node.key for s in self.symbols.values() for t in s.confirmed_tests}),
+            "possible_tests_reaching": len({t.node.key for s in self.symbols.values() for t in s.possible_tests}
+                                           - {t.node.key for s in self.symbols.values() for t in s.confirmed_tests}),
             "untested_callers": self.untested_callers, "truncated": self.truncated,
         }
 
@@ -235,7 +246,8 @@ async def _untested(session: AsyncSession, repository_id: uuid.UUID, evidence: G
             Dependency.repository_id == repository_id, Dependency.relationship_type == "CALLS",
             Dependency.resolution == "resolved", Dependency.is_test_source.is_(True), _pairs_clause(pairs))
     )).all()}
-    reached_by_tests = {k for s in evidence.symbols.values() for t in s.tests for step in t.via
+    # Only confirmed test paths count as coverage; a possible path must not hide an untested caller.
+    reached_by_tests = {k for s in evidence.symbols.values() for t in s.confirmed_tests for step in t.via
                         for k in (step.target,)}
     evidence.untested_callers = len(callers - tested - reached_by_tests)
 
