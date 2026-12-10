@@ -278,7 +278,9 @@ def changed_symbols(head: Optional[FileSymbols], base: Optional[FileSymbols],
     for side in ("head", "base"):
         if module_lines[side]:
             lines = module_lines[side]
-            result.append(ChangedSymbol(MODULE, "module", "modified", side, min(lines), max(lines)))
+            # A file that exists on one side only was added (or removed) as a whole.
+            change = "added" if base is None else "removed" if head is None else "modified"
+            result.append(ChangedSymbol(MODULE, "module", change, side, min(lines), max(lines)))
     return result
 
 

@@ -47,6 +47,14 @@ def _word(name: str) -> "re.Pattern[str]":
     return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])")
 
 
+def _module_name(path: str) -> str:
+    """Name a test would use to import ``path`` (its stem, or the package for ``__init__``/``index``)."""
+    pure = PurePosixPath(path)
+    if pure.stem in ("__init__", "index") and pure.parent.name:
+        return pure.parent.name
+    return pure.stem
+
+
 @dataclass
 class TestIndex:
     """Test files known for this analysis (PR head versions take precedence)."""
@@ -135,6 +143,13 @@ def missing_tests(changed: Sequence[Tuple[str, Dict[str, object]]], test_index: 
         covered = [path for path, _ in refs if path in pr_paths]
         if covered:
             continue
+        if symbol.get("change") == "added":
+            # A newly added symbol cannot already be tested by an unchanged test file;
+            # a match there is the same word used for something else unless that test
+            # also names the changed module (e.g. a function added to a tested module).
+            module = _module_name(file_path)
+            refs = [(path, line) for path, line in refs
+                    if module and _word(module).search(test_index.files.get(path, ""))]
         conventional = [p for p in test_index.paths if PurePosixPath(p).name in conventional_test_names(file_path)]
         results.append(MissingTestResult(
             symbol=name, file_path=file_path, start_line=int(symbol["start_line"]), end_line=int(symbol["end_line"]),

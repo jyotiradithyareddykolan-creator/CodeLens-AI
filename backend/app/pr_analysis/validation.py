@@ -187,6 +187,32 @@ def _overlaps(a: FindingDraft, b: FindingDraft) -> bool:
             and la.start_line <= lb.end_line and lb.start_line <= la.end_line)
 
 
+_SECURITY_TERMS = re.compile(
+    r"injection|inject|shell=true|arbitrary (command|code)|command execution|remote code|xss|cross-site|"
+    r"path traversal|directory traversal|ssrf|deserializ|hard-?coded (secret|credential|password|key)|"
+    r"authenticat|authoriz|privilege|csrf|open redirect",
+    re.IGNORECASE,
+)
+
+
+def _misfiled_security(existing: FindingDraft, finding: FindingDraft) -> Optional[Tuple[FindingDraft, FindingDraft]]:
+    """``(security_finding, misfiled)`` when an AI finding of another category describes a
+    security problem on the same lines as a security finding, else ``None``.
+
+    Reviewers sometimes report e.g. command injection as a bug as well; the report
+    should show it once, under security.
+    """
+    for security, other in ((existing, finding), (finding, existing)):
+        if security.category != "security" or other.category == "security" or other.source != "llm":
+            continue
+        a, b = security.location, other.location
+        if (a.file_path == b.file_path and a.side == b.side
+                and a.start_line <= b.end_line and b.start_line <= a.end_line
+                and _SECURITY_TERMS.search(f"{other.title}\n{other.explanation}")):
+            return security, other
+    return None
+
+
 def _merge(primary: FindingDraft, other: FindingDraft) -> FindingDraft:
     sources = {primary.source, other.source}
     merged = primary.model_copy(deep=True)
@@ -211,6 +237,9 @@ def _merge(primary: FindingDraft, other: FindingDraft) -> FindingDraft:
 def deduplicate(findings: Sequence[FindingDraft]) -> List[FindingDraft]:
     """Merge overlapping findings of the same category and drop exact duplicates.
 
+    An AI finding filed under another category that describes a security problem on
+    the lines of a security finding is folded into that security finding.
+
     Deterministic findings are processed first so they stay the primary record.
     """
     ordered = sorted(findings, key=lambda f: (f.source != "static_rule", f.sort_key()))
@@ -221,6 +250,10 @@ def deduplicate(findings: Sequence[FindingDraft]) -> List[FindingDraft]:
                     _overlaps(existing, finding) and (existing.rule_id is None or finding.rule_id is None
                                                       or existing.rule_id == finding.rule_id)):
                 kept[index] = _merge(existing, finding)
+                break
+            pair = _misfiled_security(existing, finding)
+            if pair is not None:
+                kept[index] = _merge(*pair)
                 break
         else:
             kept.append(finding)

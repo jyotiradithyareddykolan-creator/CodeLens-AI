@@ -150,6 +150,16 @@ def test_changed_symbols_added_modified_removed_and_module():
     assert ("<module>", "modified", "head") in result
 
 
+def test_module_lines_of_an_added_or_removed_file_are_not_called_modified():
+    text = "import subprocess\n\ndef archive(name):\n    return name\n"
+    symbols = extract_symbols("new.py", "python", text)
+    added = changed_symbols(symbols, None, range(1, 5), [])
+    assert ("<module>", "added") in {(c.qualified_name, c.change) for c in added}
+    assert ("archive", "added") in {(c.qualified_name, c.change) for c in added}
+    removed = changed_symbols(None, symbols, [], range(1, 5))
+    assert ("<module>", "removed") in {(c.qualified_name, c.change) for c in removed}
+
+
 def test_signature_comparison_python_and_typescript():
     b = extract_symbols("a.py", "python", "def f(a, b, *, flag=False):\n    pass\n\ndef _private(x):\n    pass\n")
     h = extract_symbols("a.py", "python", "def f(a, c):\n    pass\n")
@@ -222,6 +232,26 @@ def test_missing_tests_uses_real_test_files():
     assert results["orphan"].existing_references == []
 
 
+def test_new_symbol_is_not_covered_by_an_unrelated_word_match():
+    # Seen on a real PR: `archive` was added to codelens_demo.py and an unrelated test
+    # used the word "archive", so the report claimed existing tests referenced it.
+    index = TestIndex(available=True, files={
+        "tests/test_discovery.py": "def test_listing():\n    assert page.archive is None\n",
+        "tests/test_demo.py": "from app.demo import helper, archive\n\ndef test_helper():\n    helper()\n",
+    })
+    changed = [("app/codelens_demo.py", {"name": "archive", "kind": "function", "change": "added",
+                                         "is_public": True, "start_line": 4, "end_line": 6, "side": "head"}),
+               ("app/demo.py", {"name": "archive", "kind": "function", "change": "added",
+                                "is_public": True, "start_line": 1, "end_line": 2, "side": "head"}),
+               ("app/codelens_demo.py", {"name": "archive", "kind": "function", "change": "modified",
+                                         "is_public": True, "start_line": 4, "end_line": 6, "side": "head"})]
+    unrelated, same_module, modified = missing_tests(changed, index, [])
+    assert unrelated.existing_references == []  # reported as "No test references `archive`"
+    assert same_module.existing_references == [("tests/test_demo.py", 1)]  # test imports the changed module
+    # an existing symbol keeps every word match, as before
+    assert modified.existing_references == [("tests/test_demo.py", 1), ("tests/test_discovery.py", 2)]
+
+
 def test_risk_score_is_transparent():
     finding = FindingDraft(category="security", severity="high", kind="confirmed_issue", title="Shell injection",
                            explanation="x", location=FindingLocation(file_path="a.py", start_line=1, end_line=1))
@@ -256,6 +286,27 @@ def test_deduplicate_merges_rule_and_ai_findings():
     bug = next(f for f in merged if f.category == "bug")
     assert bug.source == "static_rule+llm" and bug.confidence_label == "high" and bug.severity == "high"
     assert "AI reviewer: AI says so" in bug.explanation
+
+
+def test_ai_bug_describing_the_same_injection_folds_into_the_security_finding():
+    # Seen on a real PR: the bug reviewer also reported the shell injection that the
+    # security rule and reviewer had already reported, so the report showed it twice.
+    loc = FindingLocation(file_path="demo.py", start_line=5, end_line=5)
+    security = _draft(category="security", severity="high", kind="confirmed_issue", rule_id="py.subprocess-shell-true",
+                      title="`shell=True` with a dynamically built command", location=loc)
+    misfiled = _draft(category="bug", source="llm", rule_id=None, severity="high", confidence_label="medium",
+                      title="Command Injection Risk in archive function via shell=True",
+                      explanation="Formatting the untrusted name into the command allows arbitrary command execution.",
+                      location=FindingLocation(file_path="demo.py", start_line=4, end_line=6))
+    real_bug = _draft(category="bug", source="llm", rule_id=None, title="Return value ignored",
+                      explanation="The exit status of the tar process is never checked.",
+                      location=FindingLocation(file_path="demo.py", start_line=5, end_line=5))
+    for order in ([security, misfiled, real_bug], [misfiled, real_bug, security]):
+        merged = deduplicate(order)
+        assert sorted(f.category for f in merged) == ["bug", "security"]
+        sec = next(f for f in merged if f.category == "security")
+        assert sec.kind == "confirmed_issue" and sec.rule_id == "py.subprocess-shell-true"
+        assert next(f for f in merged if f.category == "bug").title == "Return value ignored"
 
 
 def test_apply_limits(monkeypatch):
