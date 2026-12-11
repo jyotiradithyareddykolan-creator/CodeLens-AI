@@ -1,0 +1,15 @@
+# Public entry point for the staging server (see docker-compose.staging.yml).
+# Caddy obtains and renews the https certificate for SITE_ADDRESS automatically;
+# ports 80 and 443 must be open to the internet for that to work.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# nginx serves the SPA (with its CSP and security headers) and proxies /api,
+	# /health and /ready to the API, so everything shares this one https origin.
+	reverse_proxy frontend:8080
+}

@@ -1,0 +1,5 @@
+# Files executed or read on Linux servers must keep LF line endings even when the
+# repository is checked out on Windows (CRLF breaks bash scripts and Caddyfiles).
+*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/*.env.example text eol=lf
