@@ -1,0 +1,68 @@
+# Staging on ONE Linux server (e.g. an Azure VM), used together with docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --build
+#
+# What this changes compared with the development stack:
+# * Caddy is added in front and is the only thing reachable from the internet
+#   (ports 80/443). It gets a free Let's Encrypt certificate for SITE_ADDRESS and
+#   forwards everything to nginx, which serves the SPA and proxies /api to the API.
+#   So the site, the OAuth callback and the GitHub webhook share one https address.
+# * PostgreSQL, Redis, the API and nginx are NOT published on the host: on a cloud
+#   server, the development port mappings would expose the database to the internet.
+# * POSTGRES_PASSWORD and SITE_ADDRESS must be set in .env (Compose refuses to start
+#   otherwise). Container logs are capped so they cannot fill the disk.
+#
+# See docs/DEPLOY_AZURE.md. Requires Docker Compose 2.24 or newer (!reset).
+name: codelens
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD in .env}
+    ports: !reset []
+    logging: *logging
+
+  redis:
+    ports: !reset []
+    logging: *logging
+
+  backend:
+    ports: !reset []
+    logging: *logging
+
+  celery_worker:
+    # Two parallel jobs fit comfortably in 4 GB of RAM next to the rest of the stack.
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=2
+    logging: *logging
+
+  frontend:
+    ports: !reset []
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: codelens_caddy
+    restart: always
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS in .env, e.g. codelens-staging.eastus.cloudapp.azure.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data      # certificates: keep this volume, or Let's Encrypt limits may apply
+      - caddy_config:/config
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
