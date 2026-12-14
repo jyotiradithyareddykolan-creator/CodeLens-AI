@@ -28,7 +28,7 @@ const CodeLines: React.FC<{ lines: Line[]; from: number; to: number; language: s
   }, [from, to, lines.length]);
   const width = String(lines.length ? lines[lines.length - 1].number : 1).length;
   return (
-    <pre className="text-[12px] leading-5 font-mono text-slate-200 min-w-max" data-testid="citation-code">
+    <pre className="min-w-max py-2 font-mono text-[12.5px] leading-5 text-ink" data-testid="citation-code">
       {lines.map((line) => {
         const active = line.number >= from && line.number <= to;
         return (
@@ -37,9 +37,9 @@ const CodeLines: React.FC<{ lines: Line[]; from: number; to: number; language: s
             ref={active && line.number === from ? firstHighlighted : undefined}
             data-line={line.number}
             data-highlighted={active || undefined}
-            className={active ? 'bg-amber-400/10 border-l-2 border-amber-400' : 'border-l-2 border-transparent'}
+            className={active ? 'border-l-2 border-accent bg-accent/[0.07]' : 'border-l-2 border-transparent'}
           >
-            <span className="inline-block select-none text-right text-slate-600 pr-3 pl-2" style={{ width: `${width + 2}ch` }}>
+            <span className={`mr-4 inline-block select-none border-r border-line pl-2 pr-3 text-right ${active ? 'text-ink-muted' : 'text-ink-faint'}`} style={{ width: `${width + 3}ch` }}>
               {line.number}
             </span>
             <HighlightedCode code={line.text || ' '} language={language} />
@@ -67,30 +67,30 @@ export const CitationViewer: React.FC<Props> = ({ repoId, citation, onClose }) =
 
   return (
     <aside
-      className="absolute inset-y-0 right-0 z-40 w-full sm:w-[34rem] max-w-full shadow-2xl xl:shadow-none xl:static xl:z-auto xl:w-[34rem] shrink-0 flex flex-col bg-slate-950 border-l border-slate-800"
+      className="absolute inset-y-0 right-0 z-40 flex w-full max-w-full shrink-0 animate-slide-in-right flex-col border-l border-line bg-surface shadow-float sm:w-[36rem] 2xl:static 2xl:z-auto 2xl:shadow-none"
       aria-label="Cited source"
     >
-      <div className="p-3 border-b border-slate-800 flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-2 border-b border-line bg-sunken px-4 py-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
-            <FileCode2 className="w-4 h-4 text-blue-400 shrink-0" />
-            <span className="font-mono truncate" title={citation.file_path}>{citation.file_path}</span>
+          <div className="flex items-center gap-2 text-sm font-medium text-ink">
+            <FileCode2 className="h-4 w-4 shrink-0 text-ink-faint" />
+            <span className="truncate font-mono text-[12.5px]" title={citation.file_path}>{citation.file_path}</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400 font-mono flex flex-wrap gap-x-3">
-            <span>lines {citation.start_line}-{citation.end_line}</span>
-            {citation.symbol && <span>{citation.symbol_type ? `${citation.symbol_type} ` : ''}{citation.symbol}</span>}
-            {citation.commit_sha && <span>@ {citation.commit_sha.slice(0, 10)}</span>}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs text-ink-muted">
+            <span className="num rounded border border-line bg-surface px-1.5 font-mono text-2xs text-ink-soft">lines {citation.start_line}-{citation.end_line}</span>
+            {citation.symbol && <span className="font-mono">{citation.symbol_type ? `${citation.symbol_type} ` : ''}{citation.symbol}</span>}
+            {citation.commit_sha && <span className="font-mono text-ink-faint">@ {citation.commit_sha.slice(0, 10)}</span>}
           </div>
-          {citation.note && <p className="mt-1 text-[11px] text-slate-400">{citation.note}</p>}
+          {citation.note && <p className="mt-1.5 pl-6 text-xs text-ink-muted">{citation.note}</p>}
         </div>
-        <button type="button" onClick={onClose} aria-label="Close source viewer" className="p-1 rounded hover:bg-slate-800 text-slate-400">
-          <X className="w-4 h-4" />
+        <button type="button" onClick={onClose} aria-label="Close source viewer" className="btn btn-ghost btn-icon btn-sm -mr-1">
+          <X />
         </button>
       </div>
 
-      <div className="flex-1 overflow-auto">
+      <div className="flex-1 overflow-auto bg-surface">
         {source.isLoading && (
-          <div className="p-6 flex items-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading file…</div>
+          <div className="flex items-center gap-2 p-6 text-sm text-ink-muted"><Loader2 className="h-4 w-4 animate-spin" /> Loading file…</div>
         )}
         {source.data && current && (
           <CodeLines lines={source.data.content.split('\n').map((text, i) => ({ number: i + 1, text }))}
@@ -98,8 +98,8 @@ export const CitationViewer: React.FC<Props> = ({ repoId, citation, onClose }) =
         )}
         {(missing || (source.data && !current) || (source.isError && !missing)) && (
           <div>
-            <div className="m-3 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-200 flex gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+            <div className="callout callout-warn m-3 text-xs">
+              <AlertTriangle />
               <span>
                 {missing
                   ? 'This file is no longer in the current index (deleted or renamed). Showing the code captured when this answer was written.'

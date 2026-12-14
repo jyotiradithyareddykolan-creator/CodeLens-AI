@@ -32,15 +32,13 @@ export const IndexFreshnessNotice: React.FC<{ repoId: string | null }> = ({ repo
   const { data } = useIndexStatus(repoId);
   const message = freshnessMessage(data);
   if (!message) return null;
-  const style = message.tone === 'warning'
-    ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-    : 'border-blue-500/30 bg-blue-500/10 text-blue-200';
+  const style = message.tone === 'warning' ? 'callout-warn' : 'callout-info';
   return (
     <div role="status" data-testid="index-freshness"
-         className={`px-3 py-2 border rounded-lg text-[11px] flex items-start gap-2 ${style}`}>
+         className={`callout text-xs ${style}`}>
       {message.tone === 'warning'
-        ? <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-        : <Loader2 className="w-3.5 h-3.5 mt-0.5 shrink-0 animate-spin" />}
+        ? <AlertTriangle />
+        : <Loader2 className="animate-spin" />}
       <span>{message.text}</span>
     </div>
   );

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Github, Loader2, Network } from 'lucide-react';
+import { AlertCircle, EyeOff, Github, Loader2, Network } from 'lucide-react';
 import { apiErrorMessage, graphApi, repositoryApi } from '../services/api';
 import { startGitHubSignIn, useAuth } from '../hooks/useAuth';
 import { GraphNodeData, ImpactItem } from '../types';
@@ -100,13 +100,15 @@ export const ImpactPage: React.FC = () => {
     [impactOpen, impact.data],
   );
 
-  if (authLoading) return <Loader2 className="w-5 h-5 animate-spin text-slate-500" />;
+  if (authLoading) return <div className="flex justify-center p-10"><Loader2 className="h-5 w-5 animate-spin text-ink-faint" /></div>;
   if (!isAuthenticated) {
     return (
-      <div className="rounded-xl bg-slate-900 border border-slate-800 p-8 text-center space-y-3">
-        <p className="text-sm text-slate-300">Sign in with GitHub to explore repository dependencies.</p>
-        <button type="button" onClick={startGitHubSignIn} className="inline-flex items-center gap-2 rounded bg-slate-100 text-slate-900 px-3 py-1.5 text-sm font-medium">
-          <Github className="w-4 h-4" /> Sign in with GitHub
+      <div className="panel empty">
+        <div className="empty-mark"><Network /></div>
+        <h2 className="empty-title">Sign in to explore dependencies</h2>
+        <p className="empty-text">See how files, classes and functions import, call and extend each other.</p>
+        <button type="button" onClick={startGitHubSignIn} className="btn btn-primary mt-5">
+          <Github /> Sign in with GitHub
         </button>
       </div>
     );
@@ -118,11 +120,11 @@ export const ImpactPage: React.FC = () => {
   const view: GraphView = { level, direction, depth, types, showPossible };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-4">
+      <div className="page-header">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">Dependency Analysis</h2>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="page-title">Dependencies</h1>
+          <p className="page-lede">
             Imports, calls and inheritance from the indexed code. Dashed edges are possible relationships, never confirmed calls.
           </p>
         </div>
@@ -135,7 +137,7 @@ export const ImpactPage: React.FC = () => {
               setSource(null);
               setParams(new URLSearchParams({ repo: e.target.value }));
             }}
-            className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-slate-200"
+            className="input w-auto max-w-[18rem]"
           >
             {indexed.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
           </select>
@@ -143,13 +145,14 @@ export const ImpactPage: React.FC = () => {
       </div>
 
       {repositories.isSuccess && indexed.length === 0 && (
-        <div className="rounded-xl bg-slate-900 border border-slate-800 p-8 text-center space-y-2">
-          <Network className="w-6 h-6 text-blue-400 mx-auto" />
-          <p className="text-sm text-slate-300">No indexed repositories yet.</p>
-          <Link to="/repositories" className="text-sm text-blue-400 hover:underline">Index a repository</Link>
+        <div className="panel empty">
+          <div className="empty-mark"><Network /></div>
+          <p className="empty-title">No indexed repositories yet.</p>
+          <p className="empty-text">The dependency graph is built when a repository is indexed.</p>
+          <Link to="/repositories" className="btn btn-primary mt-5">Index a repository</Link>
         </div>
       )}
-      {repoParam && repositories.isSuccess && !repo && <p className="text-sm text-red-300">Repository not found or not indexed.</p>}
+      {repoParam && repositories.isSuccess && !repo && <p role="alert" className="callout callout-bad"><AlertCircle /><span>Repository not found or not indexed.</span></p>}
 
       {repoId && (
         <>
@@ -175,13 +178,13 @@ export const ImpactPage: React.FC = () => {
             />
           )}
           {status.data?.status === 'none' && (
-            <p className="text-sm text-slate-400">This repository has no dependency graph yet. Re-index it (or use Rebuild graph) to build one.</p>
+            <p className="text-sm text-ink-muted">This repository has no dependency graph yet. Re-index it (or use Rebuild graph) to build one.</p>
           )}
           {hasGraph && (
-            <div className="relative h-[calc(100vh-17rem)] min-h-[420px] rounded-xl bg-slate-900 border border-slate-800 flex overflow-hidden">
+            <div className="panel relative flex h-[calc(100vh-17rem)] min-h-[420px] overflow-hidden bg-canvas">
               <div className="relative flex-1 min-w-0">
-                {loading && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="w-5 h-5 animate-spin text-slate-500" /></div>}
-                {graphError && <p className="p-4 text-sm text-red-300">{apiErrorMessage(graphError, 'Could not load the graph.')}</p>}
+                {loading && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-ink-faint" /></div>}
+                {graphError && <p className="p-4 text-sm text-bad">{apiErrorMessage(graphError, 'Could not load the graph.')}</p>}
                 {graph && (
                   <GraphCanvas
                     nodes={graph.nodes}
@@ -194,9 +197,10 @@ export const ImpactPage: React.FC = () => {
                   />
                 )}
                 {graph && (graph.truncated || Object.keys(graph.hidden ?? {}).length > 0) && (
-                  <div className="absolute right-2 top-2 text-[11px] bg-slate-950/90 border border-slate-800 rounded px-2 py-1 text-slate-400 space-x-2">
-                    {graph.truncated && <span className="text-amber-300">Showing a bounded subset.</span>}
-                    {Object.entries(graph.hidden ?? {}).map(([k, v]) => <span key={k}>{v} {k}</span>)}
+                  <div className="popover absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap px-2.5 py-1 text-xs text-ink-muted">
+                    <EyeOff className="h-3.5 w-3.5 text-ink-faint" aria-label="Hidden from this view" />
+                    {graph.truncated && <span className="text-warn">Showing a bounded subset.</span>}
+                    {Object.entries(graph.hidden ?? {}).map(([k, v]) => <span key={k} title="Not drawn in this view">{v} {k}</span>)}
                   </div>
                 )}
                 {source && repoId && (

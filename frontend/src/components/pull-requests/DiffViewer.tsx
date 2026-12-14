@@ -22,29 +22,29 @@ function isHighlighted(line: DiffHunk['lines'][number], highlights: DiffHighligh
 /** Read-only unified diff of the stored hunks. Text is rendered as text (no HTML). */
 export const DiffViewer: React.FC<Props> = ({ hunks, highlights = [] }) => {
   if (hunks.length === 0) {
-    return <p className="text-xs text-slate-500 px-3 py-4">No diff is stored for this file.</p>;
+    return <p className="px-3 py-4 text-sm text-ink-muted">No diff is stored for this file.</p>;
   }
   return (
-    <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 font-mono text-[11px] leading-5">
+    <div className="overflow-x-auto rounded-lg border border-line bg-canvas font-mono text-[12px] leading-5">
       {hunks.map((hunk) => (
         <div key={hunk.id} data-testid={`hunk-${hunk.id}`}>
-          <div className="px-3 py-1 bg-slate-900 text-slate-500 border-y border-slate-800 flex gap-2">
-            <span className="text-blue-400">{hunk.id}</span>
+          <div className="flex gap-3 border-b border-line bg-sunken px-3 py-1 font-medium text-ink-muted [&:not(:first-child)]:border-t">
+            <span className="text-ink-muted">{hunk.id}</span>
             <span>{hunk.header}</span>
-            {hunk.section && <span className="text-slate-400 truncate">{hunk.section}</span>}
+            {hunk.section && <span className="text-ink-muted truncate">{hunk.section}</span>}
           </div>
           <table className="w-full border-collapse">
             <tbody>
               {hunk.lines.map((line, i) => {
                 const mark = isHighlighted(line, highlights);
-                const tone = line.kind === 'add' ? 'bg-emerald-500/10 text-emerald-200'
-                  : line.kind === 'del' ? 'bg-rose-500/10 text-rose-200' : 'text-slate-300';
+                const tone = line.kind === 'add' ? 'bg-ok/[0.08] text-ink'
+                  : line.kind === 'del' ? 'bg-bad/[0.07] text-ink' : 'text-ink-soft';
                 return (
-                  <tr key={i} className={`${tone} ${mark ? 'outline outline-1 outline-amber-400/60 bg-amber-400/10' : ''}`}
+                  <tr key={i} className={`${tone} ${mark ? '!bg-warn/[0.08] shadow-[inset_3px_0_0_rgb(var(--c-warn))]' : ''}`}
                     data-highlighted={mark || undefined}>
-                    <td className="w-10 select-none text-right pr-2 text-slate-600">{line.old ?? ''}</td>
-                    <td className="w-10 select-none text-right pr-2 text-slate-600">{line.new ?? ''}</td>
-                    <td className="w-4 select-none text-center text-slate-500">
+                    <td className="w-11 select-none pr-2 text-right text-ink-faint/80">{line.old ?? ''}</td>
+                    <td className="w-11 select-none border-r border-line/60 pr-2 text-right text-ink-faint/80">{line.new ?? ''}</td>
+                    <td className={`w-5 select-none text-center ${line.kind === 'add' ? 'text-ok' : line.kind === 'del' ? 'text-bad' : 'text-ink-faint'}`}>
                       {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}
                     </td>
                     <td className="whitespace-pre pr-3">{line.text}</td>

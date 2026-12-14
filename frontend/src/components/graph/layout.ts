@@ -171,14 +171,15 @@ export function nodeType(node: GraphNodeData): FlowNodeType {
   return 'function';
 }
 
+// Colours come from the theme (see --edge-* in src/index.css).
 export const EDGE_STYLE: Record<string, { stroke: string; label: string }> = {
-  CALLS: { stroke: '#60a5fa', label: 'calls' },
-  IMPORTS: { stroke: '#a78bfa', label: 'imports' },
-  REEXPORTS: { stroke: '#c084fc', label: 're-exports' },
-  INHERITS: { stroke: '#f59e0b', label: 'extends' },
-  IMPLEMENTS: { stroke: '#fbbf24', label: 'implements' },
-  CONTAINS: { stroke: '#475569', label: 'contains' },
-  DEPENDS_ON: { stroke: '#64748b', label: 'depends on' },
+  CALLS: { stroke: 'rgb(var(--edge-calls))', label: 'calls' },
+  IMPORTS: { stroke: 'rgb(var(--edge-imports))', label: 'imports' },
+  REEXPORTS: { stroke: 'rgb(var(--edge-reexports))', label: 're-exports' },
+  INHERITS: { stroke: 'rgb(var(--edge-inherits))', label: 'extends' },
+  IMPLEMENTS: { stroke: 'rgb(var(--edge-implements))', label: 'implements' },
+  CONTAINS: { stroke: 'rgb(var(--edge-contains))', label: 'contains' },
+  DEPENDS_ON: { stroke: 'rgb(var(--edge-depends))', label: 'depends on' },
 };
 
 /**
@@ -262,6 +263,9 @@ export function layoutGraph(
       id: n.key,
       type: nodeType(n),
       position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - NODE_HEIGHT / 2 },
+      // Controlled nodes are never "measured"; the minimap needs their size.
+      initialWidth: NODE_WIDTH,
+      initialHeight: NODE_HEIGHT,
       data: {
         node: n,
         center: n.key === options.center,

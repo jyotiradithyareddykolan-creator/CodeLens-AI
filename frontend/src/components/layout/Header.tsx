@@ -1,13 +1,29 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { apiErrorMessage, authApi, healthApi } from '../../services/api';
 import { startGitHubSignIn, useAuth } from '../../hooks/useAuth';
-import { Activity, Github, CheckCircle2, AlertCircle, LogOut } from 'lucide-react';
+import { Github, LogOut, Moon, Sun } from 'lucide-react';
+import { Theme, saveTheme, useTheme } from '../../theme';
+
+const SECTION: Array<[RegExp, string]> = [
+  [/^\/repositories/, 'Repositories'],
+  [/^\/chat/, 'Codebase chat'],
+  [/^\/pull-requests\/.+/, 'Pull requests / Report'],
+  [/^\/pull-requests/, 'Pull requests'],
+  [/^\/impact/, 'Dependencies'],
+  [/^\/history/, 'Review history'],
+  [/^\/settings/, 'Settings'],
+  [/^\/auth/, 'Sign in'],
+];
 
 export const Header: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const { pathname } = useLocation();
   const [signingIn, setSigningIn] = useState(false);
   const [signInError, setSignInError] = useState<string | null>(null);
+  const theme = useTheme();
+  const toggleTheme = () => saveTheme((theme === 'dark' ? 'light' : 'dark') as Theme);
 
   const handleSignIn = async () => {
     setSignInError(null);
@@ -26,63 +42,54 @@ export const Header: React.FC = () => {
     refetchInterval: 30000,
   });
 
+  const section = SECTION.find(([re]) => re.test(pathname))?.[1] ?? 'Overview';
+
   return (
-    <header className="h-16 border-b border-slate-800 bg-slate-900/60 backdrop-blur px-6 flex items-center justify-between sticky top-0 z-30">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-line bg-canvas/90 px-4 backdrop-blur-sm sm:px-6">
+      <p className="truncate text-sm text-ink-muted">{section}</p>
+
       <div className="flex items-center gap-3">
-        <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-          v0.1.0-alpha
+        <span
+          className="hidden items-center gap-1.5 text-xs text-ink-muted sm:inline-flex"
+          title={isError ? 'The CodeLens API is not responding' : 'The CodeLens API is responding'}
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${isSuccess ? 'bg-ok' : isError ? 'bg-warn' : 'bg-ink-faint'}`} />
+          {isSuccess ? 'API online' : isError ? 'API unreachable' : 'Connecting…'}
         </span>
-      </div>
 
-      <div className="flex items-center gap-4">
-        {/* Backend Connectivity Status */}
-        <div className="flex items-center gap-2 text-xs px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700">
-          <Activity className="w-3.5 h-3.5 text-blue-400 animate-pulse" />
-          <span className="text-slate-400">Backend:</span>
-          {isSuccess && (
-            <span className="flex items-center gap-1 text-emerald-400 font-medium">
-              <CheckCircle2 className="w-3 h-3" /> Online
-            </span>
-          )}
-          {isError && (
-            <span className="flex items-center gap-1 text-amber-400 font-medium">
-              <AlertCircle className="w-3 h-3" /> Standalone
-            </span>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+          className="btn btn-ghost btn-icon btn-sm"
+        >
+          {theme === 'dark' ? <Sun /> : <Moon />}
+        </button>
 
-        {/* GitHub Account */}
-        <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
-          {isAuthenticated && user ? (
-            <>
-              <span className="flex items-center gap-2 text-xs text-slate-300">
-                {user.avatar_url ? (
-                  <img src={user.avatar_url} alt="" className="w-6 h-6 rounded-full" />
-                ) : (
-                  <Github className="w-3.5 h-3.5" />
-                )}
-                <span className="font-medium">{user.username}</span>
-              </span>
-              <button
-                onClick={() => authApi.logout()}
-                title="Sign out"
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </>
-          ) : (
-            <button
-              onClick={handleSignIn}
-              disabled={isLoading || signingIn}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition disabled:opacity-60"
-            >
-              <Github className="w-3.5 h-3.5" />
-              <span>{signingIn ? 'Redirecting...' : 'Sign in with GitHub'}</span>
+        <span aria-hidden className="hidden h-4 w-px bg-line sm:block" />
+
+        {isAuthenticated && user ? (
+          <div className="flex items-center gap-1">
+            <span className="flex items-center gap-2 pl-1 text-sm text-ink-soft">
+              {user.avatar_url ? (
+                <img src={user.avatar_url} alt="" className="h-6 w-6 rounded-full ring-1 ring-line-strong" />
+              ) : (
+                <Github className="h-4 w-4" />
+              )}
+              <span className="hidden font-medium sm:inline">{user.username}</span>
+            </span>
+            <button onClick={() => authApi.logout()} title="Sign out" aria-label="Sign out" className="btn btn-ghost btn-icon btn-sm">
+              <LogOut />
             </button>
-          )}
-        </div>
-        {signInError && <span className="text-[11px] text-amber-400">{signInError}</span>}
+          </div>
+        ) : (
+          <button onClick={handleSignIn} disabled={isLoading || signingIn} className="btn btn-secondary btn-sm">
+            <Github />
+            <span>{signingIn ? 'Redirecting…' : 'Sign in with GitHub'}</span>
+          </button>
+        )}
+        {signInError && <span role="alert" className="text-xs text-warn">{signInError}</span>}
       </div>
     </header>
   );

@@ -26,10 +26,10 @@ export const RESOLUTION_LABEL: Record<string, string> = {
 export const ResolutionBadge: React.FC<{ resolution: string }> = ({ resolution }) => (
   <span
     className={clsx(
-      'text-[10px] rounded px-1 py-0.5 whitespace-nowrap',
-      resolution === 'resolved' && 'bg-emerald-500/15 text-emerald-300',
-      (resolution === 'inferred' || resolution === 'ambiguous') && 'bg-amber-500/15 text-amber-300',
-      !['resolved', 'inferred', 'ambiguous'].includes(resolution) && 'bg-slate-700/50 text-slate-400',
+      'badge h-[18px] px-1 text-[10px]',
+      resolution === 'resolved' && 'badge-ok',
+      (resolution === 'inferred' || resolution === 'ambiguous') && 'badge-warn border-dashed',
+      !['resolved', 'inferred', 'ambiguous'].includes(resolution) && 'text-ink-muted',
     )}
   >
     {RESOLUTION_LABEL[resolution] ?? resolution}
@@ -39,20 +39,20 @@ export const ResolutionBadge: React.FC<{ resolution: string }> = ({ resolution }
 type Tab = 'callers' | 'callees' | 'dependents';
 
 const RelationRow: React.FC<{ item: GraphRelation; onSource: Props['onSource']; onFocus: Props['onFocus'] }> = ({ item, onSource, onFocus }) => (
-  <li className="py-1.5 border-b border-slate-800/70 last:border-0">
+  <li className="border-b border-line/70 py-2 last:border-0">
     <div className="flex items-center gap-2">
       {item.node ? (
-        <button type="button" className="font-mono text-[12px] text-blue-300 hover:underline truncate text-left" onClick={() => onFocus(item.node as GraphNodeData)}>
+        <button type="button" className="truncate text-left font-mono text-[12px] text-ink hover:text-accent" onClick={() => onFocus(item.node as GraphNodeData)}>
           {item.node.label}
         </button>
       ) : (
-        <span className="font-mono text-[12px] text-slate-300 truncate">{item.target_name}</span>
+        <span className="font-mono text-[12px] text-ink-soft truncate">{item.target_name}</span>
       )}
       <span className="ml-auto"><ResolutionBadge resolution={item.resolution} /></span>
     </div>
-    <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-2">
+    <div className="mt-0.5 flex flex-wrap gap-x-2 text-2xs text-ink-faint">
       {item.file_path && (
-        <button type="button" className="font-mono hover:text-slate-300" onClick={() => onSource(item.file_path as string, item.line)}>
+        <button type="button" className="font-mono hover:text-ink-soft" onClick={() => onSource(item.file_path as string, item.line)}>
           {item.file_path}{item.line ? `:${item.line}` : ''}
         </button>
       )}
@@ -81,54 +81,54 @@ export const NodeDetailsPanel: React.FC<Props> = ({ repoId, graphCommit, node, o
   const tabs: Tab[] = isSymbol ? ['callers', 'callees'] : ['dependents', 'callees'];
 
   return (
-    <aside className="w-80 shrink-0 border-l border-slate-800 bg-slate-950 flex flex-col min-h-0" aria-label="Node details">
-      <div className="p-3 border-b border-slate-800 space-y-1">
-        <div className="text-[10px] uppercase tracking-wide text-slate-500">{node.is_test ? `test ${node.kind}` : node.kind}</div>
-        <div className="font-mono text-sm text-slate-100 break-all">{node.label}</div>
+    <aside className="flex min-h-0 w-80 shrink-0 animate-slide-in-right flex-col border-l border-line bg-surface" aria-label="Node details">
+      <div className="space-y-1.5 border-b border-line p-4">
+        <div className="text-xs text-ink-muted first-letter:uppercase">{node.is_test ? `test ${node.kind}` : node.kind}</div>
+        <div className="break-all font-mono text-[14px] font-medium text-ink">{node.label}</div>
         {node.file_path && (
-          <button type="button" className="font-mono text-[11px] text-slate-400 hover:text-slate-200 break-all text-left" onClick={() => onSource(node.file_path as string, node.start_line)}>
+          <button type="button" className="break-all text-left font-mono text-2xs text-ink-muted hover:text-ink" onClick={() => onSource(node.file_path as string, node.start_line)}>
             {node.file_path}{node.start_line ? `:${node.start_line}-${node.end_line}` : ''}
           </button>
         )}
-        {node.signature && <pre className="text-[11px] text-slate-400 whitespace-pre-wrap break-all font-mono">{node.signature}</pre>}
+        {node.signature && <pre className="whitespace-pre-wrap break-all rounded border border-line bg-canvas p-2 font-mono text-2xs text-ink-soft">{node.signature}</pre>}
         {node.kind !== 'module' && (
-          <div className="flex gap-2 pt-1">
-            <button type="button" onClick={() => onFocus(node)} className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800">
-              <Crosshair className="w-3 h-3" /> Focus
+          <div className="flex flex-wrap gap-1.5 pt-1.5">
+            <button type="button" onClick={() => onFocus(node)} className="btn btn-secondary btn-sm">
+              <Crosshair /> Focus
             </button>
-            <button type="button" onClick={() => onImpact(node)} className="inline-flex items-center gap-1 rounded bg-blue-600/80 hover:bg-blue-600 px-2 py-1 text-[11px] text-white">
-              <Zap className="w-3 h-3" /> Impact
+            <button type="button" onClick={() => onImpact(node)} className="btn btn-primary btn-sm">
+              <Zap /> Impact
             </button>
             {node.file_path && (
-              <button type="button" onClick={() => onSource(node.file_path as string, node.start_line)} className="inline-flex items-center gap-1 rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800">
-                <Code2 className="w-3 h-3" /> Source
+              <button type="button" onClick={() => onSource(node.file_path as string, node.start_line)} className="btn btn-ghost btn-sm">
+                <Code2 /> Source
               </button>
             )}
           </div>
         )}
       </div>
       {node.kind === 'module' ? (
-        <p className="p-3 text-xs text-slate-400">Module {node.label}: {node.member_count ?? 0} files. Search for a file in it to explore its relationships.</p>
+        <p className="p-4 text-sm text-ink-muted">Module {node.label}: {node.member_count ?? 0} files. Search for a file in it to explore its relationships.</p>
       ) : (
         <>
-          <div className="flex border-b border-slate-800 text-xs" role="tablist">
+          <div className="tabs gap-0 px-2" role="tablist">
             {tabs.map((t) => (
               <button key={t} role="tab" aria-selected={activeTab === t} type="button" onClick={() => setTab(t)}
-                      className={clsx('flex-1 py-2 capitalize', activeTab === t ? 'text-white border-b-2 border-blue-500' : 'text-slate-500 hover:text-slate-300')}>
+                      className="tab flex-1 justify-center pb-2.5 pt-2 text-xs capitalize">
                 {t}
               </button>
             ))}
           </div>
-          <div className="flex-1 overflow-auto p-3 text-xs">
-            {relations.isLoading && <Loader2 className="w-4 h-4 animate-spin text-slate-500" />}
-            {relations.isError && <p className="text-red-300">{apiErrorMessage(relations.error)}</p>}
+          <div className="flex-1 overflow-auto px-4 py-3 text-xs">
+            {relations.isLoading && <Loader2 className="h-4 w-4 animate-spin text-ink-faint" />}
+            {relations.isError && <p className="text-bad">{apiErrorMessage(relations.error)}</p>}
             {relations.data && (
               <>
-                <p className="text-slate-500 mb-1">
+                <p className="mb-1 text-ink-muted">
                   {relations.data.total} {activeTab}
                   {relations.data.total > relations.data.items.length && ` (showing ${relations.data.items.length})`}
                 </p>
-                {relations.data.items.length === 0 && <p className="text-slate-500">None found in the indexed code.</p>}
+                {relations.data.items.length === 0 && <p className="text-ink-faint">None found in the indexed code.</p>}
                 <ul>{relations.data.items.map((item, i) => <RelationRow key={`${item.node?.key ?? item.target_name}-${item.line}-${i}`} item={item} onSource={onSource} onFocus={onFocus} />)}</ul>
               </>
             )}

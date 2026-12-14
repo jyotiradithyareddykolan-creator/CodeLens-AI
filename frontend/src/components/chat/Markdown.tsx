@@ -107,7 +107,7 @@ const INLINE = /(`[^`\n]+`)|(\[S\d{1,3}(?:\s*,\s*S\d{1,3})*\])|(\*\*[^*\n]+\*\*)
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 
 function link(key: string, href: string, label: React.ReactNode): React.ReactNode {
-  return <a key={key} href={href} target="_blank" rel="noopener noreferrer nofollow" className="text-blue-300 underline">{label}</a>;
+  return <a key={key} href={href} target="_blank" rel="noopener noreferrer nofollow" className="link underline">{label}</a>;
 }
 
 export function renderInline(text: string, renderCitation?: Props['renderCitation'], keyPrefix = 'i'): React.ReactNode[] {
@@ -120,7 +120,7 @@ export function renderInline(text: string, renderCitation?: Props['renderCitatio
     const token = match[0];
     const key = `${keyPrefix}-${n++}`;
     if (match[1]) {
-      out.push(<code key={key} className="px-1 py-0.5 rounded bg-slate-800 text-[0.85em] font-mono text-sky-200">{token.slice(1, -1)}</code>);
+      out.push(<code key={key} className="rounded-sm border border-line/70 bg-raised px-1 py-px font-mono text-[0.86em] text-ink">{token.slice(1, -1)}</code>);
     } else if (match[2]) {
       const ids = token.slice(1, -1).split(',').map((s) => s.trim());
       out.push(
@@ -129,7 +129,7 @@ export function renderInline(text: string, renderCitation?: Props['renderCitatio
         </span>,
       );
     } else if (match[3]) {
-      out.push(<strong key={key} className="font-semibold text-slate-100">{renderInline(token.slice(2, -2), renderCitation, key)}</strong>);
+      out.push(<strong key={key} className="font-semibold text-ink">{renderInline(token.slice(2, -2), renderCitation, key)}</strong>);
     } else if (match[4]) {
       const close = token.indexOf('](');
       const label = token.slice(1, close);
@@ -152,21 +152,21 @@ export function renderInline(text: string, renderCitation?: Props['renderCitatio
 }
 
 export const Markdown: React.FC<Props> = ({ text, renderCitation }) => (
-  <div className="space-y-2 text-[13px] leading-relaxed text-slate-200 break-words">
+  <div className="space-y-3 break-words text-[14px] leading-[1.65] text-ink-soft">
     {parseBlocks(text).map((block, i) => {
       const key = `b${i}`;
       switch (block.type) {
         case 'code':
           return <CodeBlock key={key} code={block.code} language={block.lang} />;
         case 'heading': {
-          const cls = block.level <= 2 ? 'text-sm font-semibold text-white mt-2' : 'text-[13px] font-semibold text-slate-100 mt-1';
+          const cls = block.level <= 2 ? 'mt-4 font-display text-[15px] font-semibold text-ink' : 'mt-3 text-sm font-semibold text-ink';
           return <p key={key} className={cls} role="heading" aria-level={block.level + 2}>{renderInline(block.text, renderCitation, key)}</p>;
         }
         case 'list': {
           const items = block.items.map((item, j) => <li key={j}>{renderInline(item, renderCitation, `${key}-${j}`)}</li>);
           return block.ordered
-            ? <ol key={key} className="list-decimal pl-5 space-y-1">{items}</ol>
-            : <ul key={key} className="list-disc pl-5 space-y-1">{items}</ul>;
+            ? <ol key={key} className="list-decimal space-y-1.5 pl-5 marker:text-ink-faint">{items}</ol>
+            : <ul key={key} className="list-disc space-y-1.5 pl-5 marker:text-ink-faint">{items}</ul>;
         }
         default:
           return <p key={key} className="whitespace-pre-wrap">{renderInline(block.text, renderCitation, key)}</p>;

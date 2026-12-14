@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ExternalLink, GitBranch, Github, GitPullRequest, Loader2, Play, RefreshCw } from 'lucide-react';
+import { AlertCircle, ExternalLink, GitBranch, Github, GitPullRequest, Info, Loader2, Play, RefreshCw } from 'lucide-react';
 import { apiErrorMessage, pullRequestApi, repositoryApi } from '../services/api';
 import { startGitHubSignIn, useAuth } from '../hooks/useAuth';
 import { PullRequest } from '../types';
@@ -17,26 +17,26 @@ const AnalysisCell: React.FC<{ pr: PullRequest }> = ({ pr }) => {
   const latest = pr.latest_analysis;
   if (active) {
     return (
-      <div className="space-y-1 min-w-[10rem]">
+      <div className="min-w-[10rem] space-y-1.5">
         <div className="flex items-center gap-2">
           <StatusBadge status={active.status} />
-          <span className="text-[10px] text-slate-400">
+          <span className="text-xs text-ink-muted">
             {active.phase ? PHASE_LABEL[active.phase] ?? active.phase : 'Waiting for a worker'}
           </span>
         </div>
-        <div className="h-1 rounded bg-slate-800 overflow-hidden" role="progressbar" aria-valuenow={active.progress}
+        <div className="h-1 overflow-hidden rounded-full bg-raised" role="progressbar" aria-valuenow={active.progress}
           aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full bg-blue-500 transition-all" style={{ width: `${Math.max(3, active.progress)}%` }} />
+          <div className="h-full rounded-full bg-info transition-[width] duration-500" style={{ width: `${Math.max(3, active.progress)}%` }} />
         </div>
       </div>
     );
   }
-  if (!latest) return <span className="text-[11px] text-slate-500">Not analysed</span>;
+  if (!latest) return <span className="text-xs text-ink-faint">Not analysed</span>;
   if (latest.status !== 'completed') {
     return (
       <div className="space-y-1">
         <StatusBadge status={latest.status} />
-        {latest.error_message && <p className="text-[10px] text-rose-300/80 max-w-[14rem] truncate" title={latest.error_message}>{latest.error_message}</p>}
+        {latest.error_message && <p className="max-w-[14rem] truncate text-xs text-bad" title={latest.error_message}>{latest.error_message}</p>}
       </div>
     );
   }
@@ -44,10 +44,10 @@ const AnalysisCell: React.FC<{ pr: PullRequest }> = ({ pr }) => {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <RiskBadge level={latest.risk_level} score={latest.risk_score} />
-      <span className="text-[11px] text-slate-300">
+      <span className="num text-xs text-ink-muted">
         {counts ? `${counts.confirmed} confirmed · ${counts.potential} potential` : `${latest.total_findings} findings`}
       </span>
-      {!latest.is_current && <span className="text-[10px] text-amber-300">outdated</span>}
+      {!latest.is_current && <span className="text-xs text-warn" title="The pull request has new commits since this analysis">outdated</span>}
     </div>
   );
 };
@@ -104,128 +104,132 @@ export const PullRequestsPage: React.FC = () => {
 
   if (!isAuthenticated) {
     return (
-      <div className="rounded-xl bg-slate-900 border border-slate-800 p-10 text-center space-y-3">
-        <GitPullRequest className="w-8 h-8 text-purple-400 mx-auto" />
-        <h2 className="text-base font-semibold text-white">Sign in to analyse pull requests</h2>
-        {authLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto text-slate-400" /> : (
-          <button type="button" onClick={() => startGitHubSignIn().catch(() => undefined)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium">
-            <Github className="w-4 h-4" /> Sign in with GitHub
+      <div className="panel empty">
+        <div className="empty-mark"><GitPullRequest /></div>
+        <h2 className="empty-title">Sign in to analyse pull requests</h2>
+        <p className="empty-text">CodeLens reads each pull request&apos;s diff and reports risks. It never comments or merges.</p>
+        {authLoading ? <Loader2 className="mt-5 h-4 w-4 animate-spin text-ink-muted" /> : (
+          <button type="button" onClick={() => startGitHubSignIn().catch(() => undefined)} className="btn btn-primary mt-5">
+            <Github /> Sign in with GitHub
           </button>
         )}
       </div>
     );
   }
   if (repositories.isLoading) {
-    return <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading repositories…</div>;
+    return <div className="flex items-center justify-center gap-2 p-10 text-sm text-ink-muted"><Loader2 className="h-4 w-4 animate-spin" /> Loading repositories…</div>;
   }
   if (repositories.isError) {
-    return <div className="rounded-xl bg-slate-900 border border-rose-500/30 p-6 text-xs text-rose-300">{apiErrorMessage(repositories.error)}</div>;
+    return <div role="alert" className="callout callout-bad"><AlertCircle /><span>{apiErrorMessage(repositories.error)}</span></div>;
   }
   if (repos.length === 0) {
     return (
-      <div className="rounded-xl bg-slate-900 border border-slate-800 p-10 text-center space-y-2">
-        <GitBranch className="w-8 h-8 text-slate-500 mx-auto" />
-        <h2 className="text-base font-semibold text-white">No connected repositories</h2>
-        <p className="text-xs text-slate-400">Connect a repository first. <Link to="/repositories" className="text-blue-400 hover:underline">Go to Repositories</Link></p>
+      <div className="panel empty">
+        <div className="empty-mark"><GitBranch /></div>
+        <h2 className="empty-title">No connected repositories</h2>
+        <p className="empty-text">Pull requests are read from connected repositories.</p>
+        <Link to="/repositories" className="btn btn-primary mt-5">Connect a repository</Link>
       </div>
     );
   }
 
   const items = list.data?.items ?? [];
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap justify-between items-end gap-3">
+    <div className="page">
+      <div className="page-header">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">Pull Requests</h2>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="page-title">Pull requests</h1>
+          <p className="page-lede">
             Read-only analysis of each pull request&apos;s diff. CodeLens never comments on, reviews or merges pull requests.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs text-slate-400" htmlFor="pr-repo">Repository</label>
+          <label className="sr-only" htmlFor="pr-repo">Repository</label>
           <select id="pr-repo" value={repoId ?? ''} onChange={(e) => setRoute({ repo: e.target.value })}
-            className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-200">
+            className="input w-auto max-w-[16rem]">
             {repos.map((r) => <option key={r.id} value={r.id}>{r.full_name}</option>)}
           </select>
-          <select aria-label="State" value={state} onChange={(e) => setRoute({ state: e.target.value })}
-            className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-200">
-            {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          <div className="segmented" role="group" aria-label="State">
+            {STATES.map((s) => (
+              <button key={s} type="button" aria-pressed={state === s} onClick={() => setRoute({ state: s })} className="capitalize">
+                {s}
+              </button>
+            ))}
+          </div>
           <button type="button" onClick={() => sync.mutate()} disabled={!repoId || sync.isPending}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 disabled:opacity-50">
-            {sync.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            className="btn btn-secondary">
+            {sync.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
             Sync from GitHub
           </button>
         </div>
       </div>
 
       {list.data && !list.data.repository_indexed && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-2 text-xs text-amber-200">
-          This repository is not indexed yet. Diffs are still analysed, but missing-test checks, affected importers and
-          repository context need an index. <Link to="/repositories" className="underline">Index it</Link>.
+        <div className="callout callout-warn">
+          <AlertCircle /><span>This repository is not indexed yet. Diffs are still analysed, but missing-test checks, affected importers and
+          repository context need an index. <Link to="/repositories" className="link">Index it</Link>.</span>
         </div>
       )}
       {message && (
         <div role={message.tone === 'error' ? 'alert' : 'status'}
-          className={`rounded-lg px-4 py-2 text-xs border ${message.tone === 'error' ? 'border-rose-500/30 text-rose-300 bg-rose-500/5' : 'border-blue-500/30 text-blue-200 bg-blue-500/5'}`}>
-          {message.text}
+          className={`callout ${message.tone === 'error' ? 'callout-bad' : 'callout-info'}`}>
+          {message.tone === 'error' ? <AlertCircle /> : <Info />}<span>{message.text}</span>
         </div>
       )}
 
       {list.isLoading ? (
-        <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading pull requests…</div>
+        <div className="panel flex items-center justify-center gap-2 p-10 text-sm text-ink-muted"><Loader2 className="h-4 w-4 animate-spin" /> Loading pull requests…</div>
       ) : list.isError ? (
-        <div className="rounded-xl bg-slate-900 border border-rose-500/30 p-6 text-xs text-rose-300 flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4" /> {apiErrorMessage(list.error, 'Could not load pull requests.')}</span>
-          <button type="button" onClick={() => list.refetch()} className="px-3 py-1 rounded bg-slate-800 text-slate-200">Retry</button>
+        <div role="alert" className="callout callout-bad items-center">
+          <AlertCircle /><span className="flex-1">{apiErrorMessage(list.error, 'Could not load pull requests.')}</span>
+          <button type="button" onClick={() => list.refetch()} className="btn btn-secondary btn-sm">Retry</button>
         </div>
       ) : items.length === 0 ? (
-        <div className="p-12 text-center rounded-xl bg-slate-900 border border-slate-800 space-y-2">
-          <GitPullRequest className="w-8 h-8 mx-auto text-purple-400" />
-          <h3 className="text-sm font-semibold text-slate-200">No {state === 'all' ? '' : `${state} `}pull requests</h3>
-          <p className="text-xs text-slate-400">Use “Sync from GitHub” to read this repository&apos;s pull requests, or open one on GitHub.</p>
+        <div className="panel empty">
+          <div className="empty-mark"><GitPullRequest /></div>
+          <h2 className="empty-title">No {state === 'all' ? '' : `${state} `}pull requests</h2>
+          <p className="empty-text">Use Sync from GitHub to read this repository&apos;s pull requests. New ones are picked up automatically when they are opened.</p>
         </div>
       ) : (
-        <div className="rounded-xl border border-slate-800 overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-900 text-slate-400">
+        <div className="panel overflow-x-auto">
+          <table className="data-table">
+            <thead>
               <tr>
-                <th className="px-4 py-2 font-medium">Pull request</th>
-                <th className="px-4 py-2 font-medium">Branches</th>
-                <th className="px-4 py-2 font-medium">Head</th>
-                <th className="px-4 py-2 font-medium">Analysis</th>
-                <th className="px-4 py-2" />
+                <th className="pl-4">Pull request</th>
+                <th>Branches</th>
+                <th>Head</th>
+                <th>Analysis</th>
+                <th className="pr-4"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
+            <tbody>
               {items.map((pr) => {
                 const busy = isActive(pr.active_analysis);
                 return (
-                  <tr key={pr.id} className="bg-slate-950/40 hover:bg-slate-900/60 align-top" data-testid="pr-row">
-                    <td className="px-4 py-3">
-                      <Link to={`/pull-requests/${pr.id}`} className="font-medium text-slate-100 hover:text-blue-300">
+                  <tr key={pr.id} className="align-top" data-testid="pr-row">
+                    <td className="py-3 pl-4">
+                      <Link to={`/pull-requests/${pr.id}`} className="font-medium text-ink hover:text-accent">
                         #{pr.pr_number} {pr.title}
                       </Link>
-                      <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2">
+                      <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-ink-faint">
                         <span>{pr.author_username}</span>
                         <span>{pr.state}{pr.is_draft ? ' · draft' : ''}</span>
                         <span>updated {formatDate(pr.github_updated_at)}</span>
                         {pr.github_pr_url && (
-                          <a href={pr.github_pr_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 hover:text-slate-300">
-                            GitHub <ExternalLink className="w-3 h-3" />
+                          <a href={pr.github_pr_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 hover:text-ink-soft">
+                            GitHub <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-400">{pr.head_branch} → {pr.base_branch}</td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-400">{shortSha(pr.head_sha)}</td>
-                    <td className="px-4 py-3"><AnalysisCell pr={pr} /></td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="py-3"><span className="block max-w-[15rem] truncate whitespace-nowrap font-mono text-xs text-ink-muted" title={`${pr.head_branch} → ${pr.base_branch}`}>{pr.head_branch} → {pr.base_branch}</span></td>
+                    <td className="py-3 font-mono text-xs text-ink-muted">{shortSha(pr.head_sha)}</td>
+                    <td className="py-3"><AnalysisCell pr={pr} /></td>
+                    <td className="py-3 pr-4 text-right">
                       <button type="button" disabled={busy || pr.state !== 'open' || analyze.isPending}
                         onClick={() => analyze.mutate(pr)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-[11px] disabled:opacity-40 disabled:hover:bg-blue-600">
-                        <Play className="w-3 h-3" /> Analyze
+                        className="btn btn-secondary btn-sm">
+                        <Play /> Analyze
                       </button>
                     </td>
                   </tr>

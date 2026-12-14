@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { GraphEdgeData, GraphNodeData } from '../../types';
+import { useTheme } from '../../theme';
 import { nodeTypes } from './GraphNodes';
 import { EDGE_STYLE, MAX_RENDERED_NODES, clusterByModule, groupSiblings, isGroupKey, layoutGraph } from './layout';
 
@@ -21,6 +22,14 @@ interface Props {
  * remaining nodes are clustered by module.
  */
 export const GraphCanvas: React.FC<Props> = ({ nodes, edges, center, highlighted, showPossible = true, onSelect, onOpen }) => {
+  const theme = useTheme();
+  // The minimap draws SVG attributes, which cannot read CSS variables: resolve them per theme.
+  const colors = useMemo(() => {
+    const css = getComputedStyle(document.documentElement);
+    const rgb = (name: string, alpha = 1) => `rgb(${css.getPropertyValue(name).trim()} / ${alpha})`;
+    return { node: rgb('--c-line-strong'), center: rgb('--c-accent'), mask: rgb('--c-canvas', 0.6) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [theme]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   useEffect(() => setExpanded(new Set()), [nodes, center]); // a new neighbourhood starts collapsed
 
@@ -45,7 +54,7 @@ export const GraphCanvas: React.FC<Props> = ({ nodes, edges, center, highlighted
   });
 
   if (!nodes.length) {
-    return <div className="h-full flex items-center justify-center text-sm text-slate-500">Nothing to show for this selection.</div>;
+    return <div className="flex h-full items-center justify-center text-sm text-ink-muted">Nothing to show for this selection.</div>;
   }
   return (
     <div className="relative h-full w-full" data-testid="graph-canvas">
@@ -72,44 +81,48 @@ export const GraphCanvas: React.FC<Props> = ({ nodes, edges, center, highlighted
             if (node && onOpen && !node.key.startsWith('cluster:') && !isGroupKey(node.key)) onOpen(node);
           }}
           proOptions={{ hideAttribution: true }}
-          colorMode="dark"
+          colorMode={theme}
         >
-          <Background gap={20} color="#1e293b" />
-          <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={(n) => (n.data as { center?: boolean }).center ? '#3b82f6' : '#334155'} maskColor="rgba(2,6,23,0.7)" />
+          <Background gap={20} size={1.2} color="rgb(var(--c-line-strong))" />
+          <Controls showInteractive={false} position="top-right" />
+          <MiniMap pannable zoomable nodeBorderRadius={3} nodeColor={(n) => ((n.data as { center?: boolean }).center ? colors.center : colors.node)} maskColor={colors.mask} />
         </ReactFlow>
       </ReactFlowProvider>
       {groupList.length > 0 && (
-        <div className="absolute left-2 top-2 max-w-[60%] flex flex-wrap items-center gap-1.5 text-[10px] bg-slate-950/90 border border-slate-800 rounded px-2 py-1"
+        <div className="popover absolute left-3 top-3 flex max-w-[60%] flex-wrap items-center gap-1.5 px-2 py-1 text-2xs"
              data-testid="group-controls">
-          <span className="text-slate-400">
+          <span className="text-ink-muted">
             {nodes.length} nodes · {groupList.length} file group{groupList.length === 1 ? '' : 's'} ({collapsedCount} collapsed)
           </span>
           {collapsedCount > 0 && (
-            <button type="button" className="text-sky-300 hover:underline" onClick={() => setExpanded(new Set(groupList.map((g) => g.key)))}>
+            <button type="button" className="link" onClick={() => setExpanded(new Set(groupList.map((g) => g.key)))}>
               Expand all
             </button>
           )}
           {expanded.size > 0 && (
-            <button type="button" className="text-sky-300 hover:underline" onClick={() => setExpanded(new Set())}>Collapse all</button>
+            <button type="button" className="link" onClick={() => setExpanded(new Set())}>Collapse all</button>
           )}
           {groupList.filter((g) => expanded.has(g.key)).map((g) => (
             <button key={g.key} type="button" onClick={() => toggle(g.key)} aria-label={`Collapse ${g.file}`}
-                    className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300 hover:bg-slate-700">
+                    className="rounded-sm bg-raised px-1.5 py-0.5 text-ink-soft hover:bg-line">
               {g.file.split('/').pop()} ({g.members.length}) ×
             </button>
           ))}
         </div>
       )}
-      <div className="absolute left-2 bottom-2 flex flex-wrap gap-2 text-[10px] bg-slate-950/80 rounded px-2 py-1 pointer-events-none">
+      <div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-15rem)] flex-wrap gap-x-3.5 gap-y-1 rounded-md border border-line bg-surface/90 px-2.5 py-1.5 text-2xs shadow-press backdrop-blur-sm">
         {Object.entries(EDGE_STYLE).filter(([type]) => edges.some((e) => e.type === type)).map(([type, s]) => (
-          <span key={type} className="flex items-center gap-1 text-slate-400">
-            <span className="inline-block w-4 h-0.5" style={{ background: s.stroke }} />
+          <span key={type} className="flex items-center gap-1 text-ink-muted">
+            <span className="inline-block h-[2px] w-4 rounded-full" style={{ background: s.stroke }} />
             {s.label}
           </span>
         ))}
-        {edges.some((e) => e.possible) && <span className="text-slate-400">- - - possible (inferred / ambiguous)</span>}
-        {clusterCount > 0 && <span className="text-amber-300">{nodes.length} nodes: some grouped into {clusterCount} module clusters</span>}
+        {edges.some((e) => e.possible) && (
+          <span className="flex items-center gap-1 text-ink-muted">
+            <span className="inline-block w-4 border-t-2 border-dashed border-ink-faint" />possible (inferred / ambiguous)
+          </span>
+        )}
+        {clusterCount > 0 && <span className="text-warn">{nodes.length} nodes: some grouped into {clusterCount} module clusters</span>}
       </div>
     </div>
   );

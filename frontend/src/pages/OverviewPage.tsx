@@ -3,13 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiErrorMessage, pullRequestApi, repositoryApi } from '../services/api';
 import { SystemStatusPanel } from '../components/overview/SystemStatusPanel';
 import { useAuth } from '../hooks/useAuth';
-import {
-  GitBranch,
-  FileCode,
-  GitPullRequest,
-  Layers,
-  ShieldCheck,
-} from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 
 export const OverviewPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
@@ -29,57 +23,60 @@ export const OverviewPage: React.FC = () => {
   const sum = (key: 'total_files' | 'total_chunks') => repositories?.reduce((total, r) => total + r[key], 0);
   const loadError = repositoriesQuery.isError ? repositoriesQuery.error : reportsQuery.isError ? reportsQuery.error : null;
 
-  const stats = [
-    { name: 'Connected Repositories', value: signedIn(repositories?.length), icon: GitBranch, color: 'text-blue-400' },
-    { name: 'Indexed Source Files', value: signedIn(sum('total_files')), icon: FileCode, color: 'text-emerald-400' },
-    { name: 'Indexed Code Chunks', value: signedIn(sum('total_chunks')), icon: Layers, color: 'text-amber-400' },
-    { name: 'Completed PR Reports', value: signedIn(reportsQuery.data?.total), icon: GitPullRequest, color: 'text-purple-400' },
+  const lead = { name: 'Indexed Code Chunks', value: signedIn(sum('total_chunks')) };
+  const secondary = [
+    { name: 'Connected Repositories', value: signedIn(repositories?.length) },
+    { name: 'Indexed Source Files', value: signedIn(sum('total_files')) },
+    { name: 'Completed PR Reports', value: signedIn(reportsQuery.data?.total) },
   ];
 
   return (
-    <div className="space-y-6">
-      {/* Welcome Banner */}
-      <div className="p-6 rounded-xl bg-gradient-to-r from-blue-950/60 to-slate-900 border border-blue-900/30 flex justify-between items-center">
+    <div className="page">
+      <div className="page-header">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">CodeLens AI Dashboard</h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Understand your codebase architecture, retrieve grounded citations, and catch PR regressions before they ship.
+          <h1 className="page-title">Overview</h1>
+          <p className="page-lede">
+            What CodeLens has indexed from your repositories, and whether the services behind it are running.
           </p>
-        </div>
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-950/40 border border-emerald-800/40 text-emerald-400 text-xs">
-          <ShieldCheck className="w-4 h-4" />
-          <span>Read-Only Engine Active</span>
         </div>
       </div>
 
       {loadError && (
-        <p role="alert" className="text-sm text-amber-400">
-          Some figures could not be loaded: {apiErrorMessage(loadError)}
+        <p role="alert" className="callout callout-warn">
+          <AlertTriangle />
+          <span>Some figures could not be loaded: {apiErrorMessage(loadError)}</span>
         </p>
       )}
 
-      {/* Metrics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <div
-              key={stat.name}
-              className="p-5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between"
-            >
-              <div>
-                <p className="text-xs text-slate-400 font-medium">{stat.name}</p>
-                <p className="text-2xl font-bold text-white mt-1">{stat.value}</p>
-              </div>
-              <div className={`p-3 rounded-lg bg-slate-800/80 ${stat.color}`}>
-                <Icon className="w-5 h-5" />
-              </div>
+      <section aria-label="Index totals" className="panel grid overflow-hidden md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <div className="flex flex-col justify-between gap-6 p-5 sm:p-6">
+          <div className="flex flex-col-reverse gap-1.5">
+            <p className="text-sm text-ink-muted">{lead.name}</p>
+            <p className="num font-display text-[44px] font-semibold leading-[1] tracking-[-0.03em] text-ink">{lead.value}</p>
+          </div>
+          <p className="max-w-[42ch] text-xs leading-5 text-ink-muted">
+            {isAuthenticated && repositories
+              ? `Searchable code from ${sum('total_files') ?? 0} source files in ${repositories.length} ${repositories.length === 1 ? 'repository' : 'repositories'}. Codebase chat and pull request reviews read from this index.`
+              : 'Code chunks are the searchable pieces of your source that codebase chat and pull request reviews read from.'}
+          </p>
+        </div>
+        <dl className="divide-y divide-line border-t border-line bg-sunken md:border-l md:border-t-0">
+          {secondary.map((stat) => (
+            <div key={stat.name} className="flex items-baseline justify-between gap-4 px-5 py-4 sm:px-6">
+              <dt className="text-sm text-ink-soft">{stat.name}</dt>
+              <dd className="num font-display text-xl font-semibold tracking-[-0.01em] text-ink">{stat.value}</dd>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </dl>
+      </section>
 
-      {/* Live backend dependency status */}
+      {!isAuthenticated && (
+        <p className="callout callout-info">
+          <Info />
+          <span>Sign in with GitHub to see totals for your own repositories.</span>
+        </p>
+      )}
+
       <SystemStatusPanel />
     </div>
   );

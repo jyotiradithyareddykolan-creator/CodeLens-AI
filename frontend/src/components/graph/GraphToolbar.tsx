@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Loader2, Search } from 'lucide-react';
 import { graphApi } from '../../services/api';
 import { GraphNodeData } from '../../types';
+import { EDGE_STYLE } from './layout';
 
 export type GraphDirection = 'up' | 'down' | 'both';
 
@@ -50,8 +51,8 @@ export const GraphToolbar: React.FC<Props> = ({ repoId, graphCommit, view, focus
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <div className="relative w-72">
-        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-2" />
+      <div className="relative w-full sm:w-72">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
         <input
           aria-label="Search files and symbols"
           value={q}
@@ -62,33 +63,33 @@ export const GraphToolbar: React.FC<Props> = ({ repoId, graphCommit, view, focus
           onFocus={() => setOpen(true)}
           placeholder="Find a file, function or class…"
           maxLength={200}
-          className="w-full rounded bg-slate-900 border border-slate-700 pl-7 pr-7 py-1.5 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+          className="input px-8"
         />
-        {results.isFetching && <Loader2 className="w-3.5 h-3.5 text-slate-500 absolute right-2 top-2 animate-spin" />}
+        {results.isFetching && <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-ink-faint" />}
         {open && query && results.data && (
-          <ul role="listbox" className="absolute z-50 mt-1 w-[28rem] max-h-80 overflow-auto rounded border border-slate-700 bg-slate-950 shadow-xl">
-            {results.data.items.length === 0 && <li className="px-3 py-2 text-slate-500">No matches</li>}
+          <ul role="listbox" className="popover absolute z-50 mt-1 max-h-80 w-[min(28rem,calc(100vw-2rem))] overflow-auto py-1">
+            {results.data.items.length === 0 && <li className="px-3 py-2 text-ink-faint">No matches</li>}
             {results.data.items.map((n) => (
               <li key={n.key}>
                 <button
                   type="button"
                   role="option"
                   aria-selected={false}
-                  className="w-full text-left px-3 py-1.5 hover:bg-slate-800 flex items-center gap-2"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-raised"
                   onClick={() => {
                     setOpen(false);
                     setQ('');
                     onPick(n);
                   }}
                 >
-                  <span className="text-[10px] uppercase w-14 shrink-0 text-slate-500">{n.is_test ? 'test' : n.kind}</span>
-                  <span className="font-mono text-slate-100 truncate">{n.label}</span>
-                  {n.kind !== 'file' && <span className="ml-auto text-slate-500 truncate">{n.file_path}</span>}
+                  <span className="w-14 shrink-0 font-mono text-[10px] text-ink-faint">{n.is_test ? 'test' : n.kind}</span>
+                  <span className="truncate font-mono text-[12px] text-ink">{n.label}</span>
+                  {n.kind !== 'file' && <span className="ml-auto truncate text-2xs text-ink-faint">{n.file_path}</span>}
                 </button>
               </li>
             ))}
             {results.data.total > results.data.items.length && (
-              <li className="px-3 py-1.5 text-slate-500">{results.data.total - results.data.items.length} more — refine the search</li>
+              <li className="px-3 py-1.5 text-ink-faint">{results.data.total - results.data.items.length} more — refine the search</li>
             )}
           </ul>
         )}
@@ -96,29 +97,29 @@ export const GraphToolbar: React.FC<Props> = ({ repoId, graphCommit, view, focus
 
       {focused ? (
         <>
-          <button type="button" onClick={onOverview} className="rounded border border-slate-700 px-2 py-1 text-slate-300 hover:bg-slate-800">
+          <button type="button" onClick={onOverview} className="btn btn-secondary btn-sm">
             ← Overview
           </button>
-          <label className="flex items-center gap-1 text-slate-400">
+          <label className="flex items-center gap-1 text-ink-muted">
             Direction
             <select
               aria-label="Direction"
               value={view.direction}
               onChange={(e) => onChange({ ...view, direction: e.target.value as GraphDirection })}
-              className="bg-slate-900 border border-slate-700 rounded px-1 py-1 text-slate-200"
+              className="input h-7 w-auto text-xs"
             >
               <option value="both">Both</option>
               <option value="up">Callers / dependents</option>
               <option value="down">Callees / dependencies</option>
             </select>
           </label>
-          <label className="flex items-center gap-1 text-slate-400">
+          <label className="flex items-center gap-1 text-ink-muted">
             Depth
             <select
               aria-label="Depth"
               value={view.depth}
               onChange={(e) => onChange({ ...view, depth: Number(e.target.value) })}
-              className="bg-slate-900 border border-slate-700 rounded px-1 py-1 text-slate-200"
+              className="input h-7 w-auto text-xs"
             >
               {[1, 2, 3].map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
@@ -130,26 +131,26 @@ export const GraphToolbar: React.FC<Props> = ({ repoId, graphCommit, view, focus
                 type="button"
                 aria-pressed={view.types.includes(t)}
                 onClick={() => toggleType(t)}
-                className={`rounded px-1.5 py-0.5 border ${view.types.includes(t) ? 'border-blue-500 text-blue-200 bg-blue-500/10' : 'border-slate-700 text-slate-500'}`}
+                className={`inline-flex h-6 items-center gap-1.5 rounded border px-1.5 transition-colors ${view.types.includes(t) ? 'border-line-strong bg-raised text-ink' : 'border-line text-ink-faint hover:text-ink-muted'}`}
               >
+                <span className="h-0.5 w-2.5 rounded-full" style={{ background: view.types.includes(t) ? EDGE_STYLE[t]?.stroke : 'currentColor' }} />
                 {t.toLowerCase()}
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-1 text-slate-400" title="Inferred and ambiguous calls are shown dashed and never presented as confirmed.">
-            <input type="checkbox" checked={view.showPossible} onChange={(e) => onChange({ ...view, showPossible: e.target.checked })} />
+          <label className="flex items-center gap-1 text-ink-muted" title="Inferred and ambiguous calls are shown dashed and never presented as confirmed.">
+            <input type="checkbox" className="accent-[rgb(var(--c-accent))]" checked={view.showPossible} onChange={(e) => onChange({ ...view, showPossible: e.target.checked })} />
             Possible calls
           </label>
         </>
       ) : (
-        <div className="flex rounded border border-slate-700 overflow-hidden" role="group" aria-label="Overview level">
+        <div className="segmented" role="group" aria-label="Overview level">
           {(['module', 'file'] as const).map((level) => (
             <button
               key={level}
               type="button"
               aria-pressed={view.level === level}
               onClick={() => onChange({ ...view, level })}
-              className={`px-2 py-1 ${view.level === level ? 'bg-slate-700 text-white' : 'text-slate-400 hover:bg-slate-800'}`}
             >
               {level === 'module' ? 'Modules' : 'Files'}
             </button>

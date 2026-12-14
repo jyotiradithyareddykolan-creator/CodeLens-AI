@@ -21,12 +21,12 @@ const STATE_LABEL: Record<CardState, string> = {
   planned: 'Planned',
 };
 
-const STATE_STYLE: Record<CardState, string> = {
-  checking: 'bg-slate-800 text-slate-300 border-slate-700',
-  healthy: 'bg-emerald-950 text-emerald-400 border-emerald-800/60',
-  degraded: 'bg-amber-950/60 text-amber-300 border-amber-800/60',
-  unavailable: 'bg-rose-950/60 text-rose-300 border-rose-800/60',
-  planned: 'bg-slate-800 text-slate-400 border-slate-700',
+const STATE_BADGE: Record<CardState, string> = {
+  checking: '',
+  healthy: 'badge-ok',
+  degraded: 'badge-warn',
+  unavailable: 'badge-bad',
+  planned: '',
 };
 
 const REASONS: Record<string, string> = {
@@ -113,7 +113,7 @@ export function buildCards(input: {
     state: retrieval.hybrid_search === 'implemented' ? 'healthy' : 'planned',
     detail:
       retrieval.hybrid_search === 'implemented'
-        ? 'Vector + keyword + symbol search fused with RRF · powers AI Codebase Chat'
+        ? 'Vector, keyword and symbol search, fused with RRF. Used by codebase chat.'
         : 'Not implemented yet. Vector search exists; keyword and hybrid retrieval arrive in Phase 4.',
   };
 
@@ -138,31 +138,50 @@ export const SystemStatusPanel: React.FC = () => {
     loading: readiness.isLoading,
   });
 
+  const problems = cards.filter((c) => c.state === 'degraded' || c.state === 'unavailable').length;
+
+  const summaryTone = readiness.isLoading ? 'bg-ink-faint' : problems ? 'bg-warn' : 'bg-ok';
+
   return (
-    <div className="p-6 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
-      <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-        <Layers className="w-4 h-4 text-blue-400" />
-        <span>System Status</span>
-        {(health.isFetching || readiness.isFetching) && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-500" />}
-      </h3>
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3 text-xs">
+    <section className="panel" aria-labelledby="system-status-title">
+      <div className="panel-head">
+        <div className="flex items-center gap-2">
+          <h2 id="system-status-title" className="section-title">System status</h2>
+          {(health.isFetching || readiness.isFetching) && <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-faint" aria-label="Refreshing" />}
+        </div>
+        <p className="meta flex items-center gap-2">
+          <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${summaryTone}`} />
+          <span className="font-medium text-ink-soft">
+            {readiness.isLoading ? 'Checking services…' : problems ? `${problems} need${problems === 1 ? 's' : ''} attention` : 'All services running'}
+          </span>
+          <span className="hidden text-ink-faint sm:inline">Refreshes every 30 s</span>
+        </p>
+      </div>
+      <ul>
         {cards.map((c) => {
           const Icon = ICONS[c.key] ?? Layers;
+          const attention = c.state === 'degraded' || c.state === 'unavailable';
           return (
-            <div key={c.key} data-testid={`status-${c.key}`}
-                 className="p-4 rounded-lg bg-slate-950/60 border border-slate-800/80 space-y-2">
-              <div className="flex items-center gap-2">
-                <Icon className="w-4 h-4 text-blue-400 shrink-0" />
-                <p className="font-medium text-slate-300">{c.title}</p>
-              </div>
-              <span className={`inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium ${STATE_STYLE[c.state]}`}>
+            <li
+              key={c.key}
+              data-testid={`status-${c.key}`}
+              className={`grid grid-cols-[2rem_minmax(0,1fr)_auto] items-start gap-x-3 border-t border-line/70 px-4 py-3 transition-colors first:border-t-0 hover:bg-sunken sm:grid-cols-[2rem_13rem_minmax(0,1fr)_auto] sm:items-center ${
+                attention ? 'bg-warn-soft/40' : ''
+              }`}
+            >
+              <span className="grid h-8 w-8 place-items-center rounded-md border border-line bg-sunken text-ink-muted">
+                <Icon className="h-4 w-4" strokeWidth={1.75} />
+              </span>
+              <p className="pt-1.5 text-sm font-medium text-ink sm:pt-0">{c.title}</p>
+              <p className="col-start-2 row-start-2 text-xs leading-5 text-ink-muted sm:col-start-3 sm:row-start-1">{c.detail}</p>
+              <span className={`badge col-start-3 row-start-1 mt-1 sm:col-start-4 sm:mt-0 ${STATE_BADGE[c.state]}`}>
+                <span className={`badge-dot ${c.state === 'checking' ? 'animate-pulse' : ''}`} />
                 {STATE_LABEL[c.state]}
               </span>
-              <p className="text-slate-500 leading-snug">{c.detail}</p>
-            </div>
+            </li>
           );
         })}
-      </div>
-    </div>
+      </ul>
+    </section>
   );
 };

@@ -8,9 +8,9 @@ import { formatDateTime, JobHistory } from './JobHistory';
 import { shortSha } from './runSummary';
 
 const Stat: React.FC<{ label: string; value: React.ReactNode }> = ({ label, value }) => (
-  <div className="rounded-lg bg-slate-950/60 border border-slate-800 px-3 py-2">
-    <div className="text-[10px] uppercase tracking-wide text-slate-500">{label}</div>
-    <div className="text-sm font-mono text-slate-200">{value}</div>
+  <div className="min-w-0 bg-surface px-3 py-2.5">
+    <dt className="text-xs text-ink-muted">{label}</dt>
+    <dd className="mt-0.5 truncate text-sm text-ink num">{value}</dd>
   </div>
 );
 
@@ -49,8 +49,8 @@ export const RepositoryIndexPanel: React.FC<{ repoId: string; status?: IndexingS
     && status.target_commit_sha !== status.last_indexed_commit ? status.target_commit_sha : null;
 
   return (
-    <div className="p-4 space-y-4 bg-slate-950/40 border-t border-slate-800" data-testid="index-panel">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+    <div className="space-y-4 border-t border-line bg-canvas/60 px-4 py-4 sm:pl-10" data-testid="index-panel">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-line bg-line md:grid-cols-4">
         <Stat label="Indexed commit" value={shortSha(status?.last_indexed_commit)} />
         <Stat label="Branch" value={status?.indexed_ref ?? '—'} />
         <Stat label="Last successful run" value={formatDateTime(status?.last_indexed_at)} />
@@ -59,21 +59,21 @@ export const RepositoryIndexPanel: React.FC<{ repoId: string; status?: IndexingS
         <Stat label="Chunks" value={status?.total_chunks ?? 0} />
         <Stat label="Target commit" value={targetLabel(status, pendingTarget)} />
         <Stat label="Dependency graph" value={graphLabel(status)} />
-      </div>
+      </dl>
       {pendingTarget && (
-        <p className="text-xs text-blue-300" data-testid="pending-target">
+        <p className="callout callout-info" data-testid="pending-target">
           Commit {shortSha(pendingTarget)}{status?.target_ref ? ` on ${status.target_ref}` : ''} is waiting to be
           indexed. Until then, search, chat and the dependency graph use commit {shortSha(status?.last_indexed_commit)}.
         </p>
       )}
       {status && !status.embeddings_enabled && (
-        <p className="text-xs text-amber-400">
+        <p className="callout callout-warn">
           GEMINI_API_KEY is not configured on the backend: files are parsed and chunked, but no embeddings are
           generated. Run indexing again after adding the key to fill them in.
         </p>
       )}
       {job ? <IndexRunSummary job={job} wasIndexed={Boolean(status?.is_indexed)} />
-        : <p className="text-xs text-slate-400">This repository has not been indexed yet.</p>}
+        : <p className="text-sm text-ink-muted">This repository has not been indexed yet.</p>}
 
       <JobHistory
         repoId={repoId}
@@ -82,42 +82,43 @@ export const RepositoryIndexPanel: React.FC<{ repoId: string; status?: IndexingS
       />
 
       {status?.is_indexed && (
-        <div className="grid md:grid-cols-2 gap-3">
+        <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-2">
-            <label className="flex items-center gap-2 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5">
-              <Search className="w-3.5 h-3.5 text-slate-500" />
+            <label className="relative block">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
               <input
                 aria-label="Filter indexed files"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 placeholder="Filter files by path"
-                className="bg-transparent text-xs text-slate-200 w-full focus:outline-none"
+                className="input pl-8"
               />
             </label>
-            <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-800 divide-y divide-slate-800/60">
+            <div className="max-h-72 divide-y divide-line/70 overflow-y-auto rounded-md border border-line bg-surface">
               {files.isLoading ? (
-                <div className="p-3 text-xs text-slate-400 flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading files...
+                <div className="flex items-center gap-2 p-3 text-xs text-ink-muted">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading files…
                 </div>
               ) : files.isError ? (
-                <p className="p-3 text-xs text-amber-400">{apiErrorMessage(files.error)}</p>
+                <p className="p-3 text-xs text-warn">{apiErrorMessage(files.error)}</p>
               ) : (files.data ?? []).length === 0 ? (
-                <p className="p-3 text-xs text-slate-400">No indexed files match.</p>
+                <p className="p-3 text-xs text-ink-muted">No indexed files match.</p>
               ) : (
                 (files.data ?? []).map((f) => (
                   <button
                     key={f.id}
                     type="button"
                     onClick={() => setSelectedFile(f.id)}
-                    className={`w-full text-left px-3 py-1.5 text-xs flex justify-between gap-2 hover:bg-slate-800/50 ${
-                      selectedFile === f.id ? 'bg-slate-800/70' : ''
+                    aria-current={selectedFile === f.id ? 'true' : undefined}
+                    className={`flex w-full justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-raised ${
+                      selectedFile === f.id ? 'bg-raised shadow-[inset_2px_0_0_rgb(var(--c-accent))]' : ''
                     }`}
                   >
-                    <span className="flex items-center gap-1.5 truncate text-slate-200">
-                      <FileCode className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                      <span className="truncate">{f.file_path}</span>
+                    <span className="flex items-center gap-1.5 truncate text-ink-soft">
+                      <FileCode className="h-3.5 w-3.5 shrink-0 text-ink-faint" />
+                      <span className="truncate font-mono text-[12px]">{f.file_path}</span>
                     </span>
-                    <span className="shrink-0 font-mono text-slate-500">
+                    <span className="num shrink-0 text-ink-faint">
                       {f.chunk_count} chunks{f.has_parse_errors ? ' · parse errors' : ''}
                     </span>
                   </button>
@@ -125,29 +126,29 @@ export const RepositoryIndexPanel: React.FC<{ repoId: string; status?: IndexingS
               )}
             </div>
           </div>
-          <div className="max-h-80 overflow-y-auto rounded-lg border border-slate-800">
+          <div className="max-h-80 overflow-y-auto rounded-md border border-line bg-surface">
             {!selectedFile ? (
-              <p className="p-3 text-xs text-slate-400">Select a file to see its chunks.</p>
+              <p className="p-3 text-xs text-ink-muted">Select a file to see its chunks.</p>
             ) : chunks.isLoading ? (
-              <div className="p-3 text-xs text-slate-400 flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading chunks...
+              <div className="flex items-center gap-2 p-3 text-xs text-ink-muted">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading chunks…
               </div>
             ) : chunks.isError ? (
-              <p className="p-3 text-xs text-amber-400">{apiErrorMessage(chunks.error)}</p>
+              <p className="p-3 text-xs text-warn">{apiErrorMessage(chunks.error)}</p>
             ) : (
-              <ul className="divide-y divide-slate-800/60">
+              <ul className="divide-y divide-line/70">
                 {(chunks.data ?? []).map((c) => (
-                  <li key={c.id} className="p-2 space-y-1">
-                    <div className="flex justify-between text-[11px] text-slate-400">
+                  <li key={c.id} className="space-y-1.5 p-2.5">
+                    <div className="flex justify-between gap-2 text-2xs text-ink-muted">
                       <span>
-                        <span className="text-slate-200">{c.qualified_name ?? c.chunk_type}</span> · {c.chunk_type}
+                        <span className="text-ink">{c.qualified_name ?? c.chunk_type}</span> · {c.chunk_type}
                         {c.part_count > 1 ? ` (part ${c.part_index + 1}/${c.part_count})` : ''}
                       </span>
-                      <span className="font-mono">
+                      <span className="num shrink-0">
                         L{c.start_line}–{c.end_line} · ~{c.token_count} tok{c.has_embedding ? '' : ' · no embedding'}
                       </span>
                     </div>
-                    <pre className="text-[11px] leading-snug text-slate-300 bg-slate-950 rounded p-2 overflow-x-auto max-h-40">
+                    <pre className="max-h-40 overflow-x-auto rounded border border-line/70 bg-canvas p-2 text-2xs leading-[1.55] text-ink-soft">
                       {c.content}
                     </pre>
                   </li>

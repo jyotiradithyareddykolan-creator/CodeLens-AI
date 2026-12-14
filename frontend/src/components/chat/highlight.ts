@@ -98,11 +98,13 @@ export function tokenize(code: string, language: CodeLanguage): Token[] {
   return tokens;
 }
 
+// Syntax colours. The shades are retuned in tailwind.config.js to sit with the
+// CodeLens palette; only code tokens use these colour names.
 export const TOKEN_CLASS: Record<TokenKind, string> = {
   plain: '',
   keyword: 'text-violet-300',
   string: 'text-emerald-300',
-  comment: 'text-slate-500 italic',
+  comment: 'text-ink-faint italic',
   number: 'text-amber-300',
   function: 'text-sky-300',
   decorator: 'text-pink-300',

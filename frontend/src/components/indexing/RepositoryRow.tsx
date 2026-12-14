@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronRight, GitBranch, Globe, Lock, MessageSquareCode, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, GitBranch, Globe, Lock, MessageSquareText, Trash2 } from 'lucide-react';
 import { Repository } from '../../types';
 import { IndexStatusBadge } from './IndexStatusBadge';
 import { IndexingControls } from './IndexingControls';
@@ -21,74 +21,78 @@ export const RepositoryRow: React.FC<Props> = ({ repo, onDisconnect, disconnecti
   const chunks = status?.total_chunks ?? repo.total_chunks;
   const commit = status?.last_indexed_commit ?? repo.last_indexed_commit;
 
+  const indexed = chunks > 0 && (status?.is_indexed ?? repo.is_indexed);
+
   return (
-    <>
-      <tr className="hover:bg-slate-800/40 transition" data-testid={`repo-row-${repo.id}`}>
-        <td className="py-3 px-4">
+    <li data-testid={`repo-row-${repo.id}`} className="border-t border-line first:border-t-0">
+      <div
+        className={`grid gap-x-6 gap-y-3 px-4 py-3.5 transition-colors md:grid-cols-[minmax(0,1fr)_13rem_18rem] md:items-center ${
+          expanded ? 'bg-sunken' : 'hover:bg-sunken/70'
+        }`}
+      >
+        <div className="flex min-w-0 items-start gap-2">
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
             aria-expanded={expanded}
             aria-label={`${expanded ? 'Hide' : 'Show'} indexing details for ${repo.full_name}`}
-            className="font-semibold text-slate-100 flex items-center gap-2 hover:text-blue-300"
+            className="btn btn-ghost btn-icon btn-sm -ml-1.5 mt-[-3px]"
           >
-            {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-            <GitBranch className="w-4 h-4 text-blue-400" />
-            <span>{repo.full_name}</span>
+            {expanded ? <ChevronDown /> : <ChevronRight />}
           </button>
-          {repo.description && <p className="text-[11px] text-slate-400 truncate max-w-sm mt-0.5 ml-6">{repo.description}</p>}
-        </td>
-        <td className="py-3 px-4">
-          <span className="font-mono bg-slate-800 px-2 py-0.5 rounded text-[11px] text-slate-300 border border-slate-700">
-            {repo.default_branch}
-          </span>
-        </td>
-        <td className="py-3 px-4">
-          {repo.is_private ? (
-            <span className="flex items-center gap-1 text-amber-400"><Lock className="w-3 h-3" /> Private</span>
-          ) : (
-            <span className="flex items-center gap-1 text-slate-400"><Globe className="w-3 h-3" /> Public</span>
-          )}
-        </td>
-        <td className="py-3 px-4">
-          <IndexStatusBadge status={status} fallbackStatus={repo.indexing_status} />
-          {isError && <p className="text-[11px] text-amber-400 mt-1">Status unavailable</p>}
-        </td>
-        <td className="py-3 px-4 font-mono text-slate-400">
-          <div>{files} files / {chunks} chunks</div>
-          {commit && <div className="text-[10px] text-slate-500">@ {commit.slice(0, 10)}</div>}
-        </td>
-        <td className="py-3 px-4">
-          <div className="flex items-start justify-end gap-2">
-            <IndexingControls repoId={repo.id} status={status} />
-            {chunks > 0 && (status?.is_indexed ?? repo.is_indexed) && (
-              <Link
-                to={`/chat?repo=${repo.id}`}
-                title="Ask questions about this repository"
-                className="flex items-center gap-1 px-2 py-1.5 rounded-md border border-slate-700 hover:border-blue-500/60 text-slate-300 hover:text-blue-300 text-[11px] transition"
-              >
-                <MessageSquareCode className="w-3.5 h-3.5" /> Ask
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => onDisconnect(repo)}
-              disabled={disconnecting}
-              title="Disconnect repository"
-              className="p-1.5 rounded-md hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 transition"
-            >
-              <Trash2 className="w-4 h-4" />
+          <div className="min-w-0">
+            <button type="button" onClick={() => setExpanded((v) => !v)} tabIndex={-1}
+                    className="max-w-full truncate text-left text-sm font-semibold text-ink hover:underline">
+              {repo.full_name}
             </button>
+            {repo.description && <p className="mt-0.5 truncate text-xs text-ink-muted">{repo.description}</p>}
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-ink-muted">
+              <span className="inline-flex items-center gap-1 font-mono text-ink-soft">
+                <GitBranch className="h-3 w-3 text-ink-faint" />
+                {repo.default_branch}
+              </span>
+              {repo.is_private ? (
+                <span className="inline-flex items-center gap-1"><Lock className="h-3 w-3 text-ink-faint" /> Private</span>
+              ) : (
+                <span className="inline-flex items-center gap-1"><Globe className="h-3 w-3 text-ink-faint" /> Public</span>
+              )}
+            </p>
           </div>
-        </td>
-      </tr>
+        </div>
+
+        <div className="min-w-0 pl-7 md:pl-0">
+          <IndexStatusBadge status={status} fallbackStatus={repo.indexing_status} />
+          {isError && <p className="mt-1 text-xs text-warn">Status unavailable</p>}
+          <p className="num mt-1.5 flex flex-wrap gap-x-2 text-2xs text-ink-muted">
+            <span>{files} files / {chunks} chunks</span>
+            {commit && <span className="font-mono text-ink-faint" title={commit}>@ {commit.slice(0, 10)}</span>}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-start gap-1.5 pl-7 md:justify-end md:pl-0">
+          <IndexingControls repoId={repo.id} status={status} />
+          {indexed && (
+            <Link to={`/chat?repo=${repo.id}`} title="Ask questions about this repository" className="btn btn-secondary btn-sm">
+              <MessageSquareText /> Ask
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => onDisconnect(repo)}
+            disabled={disconnecting}
+            title="Disconnect repository"
+            aria-label={`Disconnect ${repo.full_name}`}
+            className="btn btn-ghost btn-icon btn-sm hover:!bg-bad-soft hover:!text-bad"
+          >
+            <Trash2 />
+          </button>
+        </div>
+      </div>
       {expanded && (
-        <tr>
-          <td colSpan={6} className="p-0">
-            <RepositoryIndexPanel repoId={repo.id} status={status} />
-          </td>
-        </tr>
+        <div className="border-t border-line bg-sunken">
+          <RepositoryIndexPanel repoId={repo.id} status={status} />
+        </div>
       )}
-    </>
+    </li>
   );
 };

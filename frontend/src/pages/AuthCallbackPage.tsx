@@ -40,21 +40,19 @@ export const AuthCallbackPage: React.FC = () => {
 
   if (!error) {
     return (
-      <div className="p-12 flex items-center justify-center gap-2 text-sm text-slate-400">
-        <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
-        <span>Completing sign-in...</span>
+      <div className="flex items-center justify-center gap-2 p-12 text-sm text-ink-muted" role="status">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        <span>Completing sign-in…</span>
       </div>
     );
   }
 
   return (
-    <div className="max-w-md mx-auto mt-12 p-6 rounded-xl bg-slate-900 border border-slate-800 space-y-3 text-sm">
-      <div className="flex items-center gap-2 text-amber-400 font-semibold">
-        <AlertCircle className="w-4 h-4" />
-        <span>Sign-in did not complete</span>
-      </div>
-      <p className="text-slate-300">{error}</p>
-      <Link to="/repositories" className="inline-block text-blue-400 hover:text-blue-300">
+    <div className="panel empty mx-auto mt-8 max-w-md">
+      <div className="empty-mark text-warn"><AlertCircle /></div>
+      <h1 className="empty-title">Sign-in did not complete</h1>
+      <p className="empty-text">{error}</p>
+      <Link to="/repositories" className="btn btn-secondary mt-5">
         Back to repositories
       </Link>
     </div>

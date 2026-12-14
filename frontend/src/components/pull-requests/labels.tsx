@@ -1,4 +1,5 @@
 import React from 'react';
+import { CircleAlert, CircleDashed } from 'lucide-react';
 import { AnalysisStatus, AnalysisSummary, FindingCategory, FindingKind, FindingSeverity, RiskLevel } from '../../types';
 
 export const CATEGORIES: { id: FindingCategory; label: string }[] = [
@@ -46,47 +47,52 @@ export const SKIP_REASON_LABEL: Record<string, string> = {
 export const ACTIVE: AnalysisStatus[] = ['pending', 'running'];
 export const isActive = (a?: AnalysisSummary | null) => Boolean(a && ACTIVE.includes(a.status));
 
-const pill = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border whitespace-nowrap';
-
 const SEVERITY_STYLE: Record<FindingSeverity, string> = {
-  critical: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  high: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
-  medium: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  low: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  info: 'bg-slate-500/15 text-slate-300 border-slate-500/30',
+  critical: 'badge-bad',
+  high: 'badge-bad',
+  medium: 'badge-warn',
+  low: 'badge-info',
+  info: '',
 };
 
 export const SeverityBadge: React.FC<{ severity: FindingSeverity }> = ({ severity }) => (
-  <span className={`${pill} ${SEVERITY_STYLE[severity] ?? SEVERITY_STYLE.info}`}>{severity}</span>
+  <span className={`badge capitalize ${SEVERITY_STYLE[severity] ?? ''}`}>
+    <span className="badge-dot" />
+    {severity}
+  </span>
 );
 
 export const KindBadge: React.FC<{ kind: FindingKind }> = ({ kind }) =>
   kind === 'confirmed_issue' ? (
-    <span className={`${pill} bg-rose-500/10 text-rose-200 border-rose-500/30`}>Confirmed</span>
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-bad">
+      <CircleAlert className="h-3.5 w-3.5" strokeWidth={2} />Confirmed
+    </span>
   ) : (
-    <span className={`${pill} bg-slate-500/10 text-slate-300 border-slate-600`}>Potential risk</span>
+    <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
+      <CircleDashed className="h-3.5 w-3.5" strokeWidth={1.75} />Potential risk
+    </span>
   );
 
 const RISK_STYLE: Record<RiskLevel, string> = {
-  high: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  medium: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  low: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  high: 'badge-bad',
+  medium: 'badge-warn',
+  low: 'badge-ok',
 };
 
 export const RiskBadge: React.FC<{ level: RiskLevel | null; score?: number | null }> = ({ level, score }) =>
   level ? (
-    <span className={`${pill} ${RISK_STYLE[level]}`} title="Risk score (0–100), explained in the report">
+    <span className={`badge num ${RISK_STYLE[level]}`} title="Risk score (0–100), explained in the report">
       {level} risk{score !== null && score !== undefined ? ` · ${score}` : ''}
     </span>
   ) : null;
 
 const STATUS_STYLE: Record<AnalysisStatus, string> = {
-  pending: 'bg-slate-500/15 text-slate-300 border-slate-600',
-  running: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
-  completed: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  failed: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-  cancelled: 'bg-slate-500/15 text-slate-400 border-slate-600',
-  superseded: 'bg-slate-500/15 text-slate-400 border-slate-600',
+  pending: '',
+  running: 'badge-info',
+  completed: 'badge-ok',
+  failed: 'badge-bad',
+  cancelled: 'text-ink-muted',
+  superseded: 'text-ink-muted',
 };
 
 const STATUS_LABEL: Record<AnalysisStatus, string> = {
@@ -95,7 +101,10 @@ const STATUS_LABEL: Record<AnalysisStatus, string> = {
 };
 
 export const StatusBadge: React.FC<{ status: AnalysisStatus }> = ({ status }) => (
-  <span className={`${pill} ${STATUS_STYLE[status]}`}>{STATUS_LABEL[status] ?? status}</span>
+  <span className={`badge ${STATUS_STYLE[status]}`}>
+    {status === 'running' ? <span className="badge-dot animate-pulse" /> : <span className="badge-dot" />}
+    {STATUS_LABEL[status] ?? status}
+  </span>
 );
 
 export const shortSha = (sha?: string | null) => (sha ? sha.slice(0, 7) : '—');

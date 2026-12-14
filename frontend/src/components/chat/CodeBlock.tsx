@@ -28,15 +28,18 @@ export const CodeBlock: React.FC<{ code: string; language?: string }> = ({ code,
     }
   };
   return (
-    <div className="my-2 rounded-lg border border-slate-800 bg-slate-950 overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-1 border-b border-slate-800 text-[10px] text-slate-500 font-mono">
-        <span>{language || 'code'}</span>
-        <button type="button" onClick={copy} className="flex items-center gap-1 hover:text-slate-300" aria-label="Copy code">
-          {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+    <div className="my-4 overflow-hidden rounded-md border border-line bg-sunken">
+      <div className="flex h-8 items-center justify-between border-b border-line px-3 text-2xs text-ink-muted">
+        <span className="inline-flex items-center gap-1.5 font-mono">
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-line-strong" />
+          {language || 'code'}
+        </span>
+        <button type="button" onClick={copy} className="flex h-6 items-center gap-1 rounded px-1.5 transition-colors hover:bg-raised hover:text-ink" aria-label="Copy code">
+          {copied ? <Check className="h-3 w-3 text-ok" /> : <Copy className="h-3 w-3" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="p-3 overflow-x-auto text-[12px] leading-relaxed font-mono text-slate-200">
+      <pre className="overflow-x-auto px-4 py-3 font-mono text-[12.5px] leading-[1.65] text-ink">
         <code><HighlightedCode code={code} language={language} /></code>
       </pre>
     </div>
