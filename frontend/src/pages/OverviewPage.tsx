@@ -1,7 +1,6 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiErrorMessage, pullRequestApi, repositoryApi } from '../services/api';
-import { SystemStatusPanel } from '../components/overview/SystemStatusPanel';
 import { useAuth } from '../hooks/useAuth';
 import { AlertTriangle, Info } from 'lucide-react';
 
@@ -36,7 +35,7 @@ export const OverviewPage: React.FC = () => {
         <div>
           <h1 className="page-title">Overview</h1>
           <p className="page-lede">
-            What CodeLens has indexed from your repositories, and whether the services behind it are running.
+            What CodeLens has indexed from your repositories.
           </p>
         </div>
       </div>
@@ -73,12 +72,10 @@ export const OverviewPage: React.FC = () => {
       {!isAuthenticated && (
         <p className="callout callout-info">
           <Info />
-          <span>Sign in with GitHub to see totals for your own repositories and the status of the CodeLens services.</span>
+          <span>Sign in with GitHub to see totals for your own repositories.</span>
         </p>
       )}
 
-      {/* Service details are for signed-in users only; the API withholds them from anonymous callers. */}
-      {isAuthenticated && <SystemStatusPanel />}
     </div>
   );
 };

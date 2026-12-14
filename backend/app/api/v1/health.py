@@ -1,60 +1,37 @@
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict
 
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.auth import get_current_user
 from app.core.config import settings
 from app.database.session import get_async_db
-from app.models import User
-from app.schemas.health import HealthResponse, ReadyResponse, ServiceHealth
+from app.schemas.health import HealthResponse, ReadyResponse
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["System & Health"])
 
 
-@router.get("/health", response_model=HealthResponse, response_model_exclude_none=True, summary="Liveness Probe")
-async def health_check(current_user: Optional[User] = Depends(get_current_user)):
-    """Liveness probe: returns 200 if the API process is alive and responding.
+# These endpoints are public (uptime monitors, load balancers, deploy.sh) and therefore
+# report only a verdict: no versions, environment, latencies or worker counts. Operators
+# inspect the services on the server itself (container status and logs).
 
-    Anonymous callers (probes, uptime monitors, visitors) get only the status. Version,
-    environment and service details are for signed-in users, so the public endpoint does
-    not advertise what the server runs.
-    """
-    if current_user is None:
-        return JSONResponse(content={"status": "healthy"})
-    return HealthResponse(
-        status="healthy",
-        app=settings.PROJECT_NAME,
-        version=settings.VERSION,
-        timestamp=datetime.now(timezone.utc),
-        environment=settings.ENVIRONMENT,
-        services={
-            "api": ServiceHealth(status="healthy", details="FastAPI server is running normally")
-        }
-    )
+
+@router.get("/health", response_model=HealthResponse, summary="Liveness Probe")
+async def health_check():
+    """Liveness probe: returns 200 if the API process is alive and responding."""
+    return HealthResponse(status="healthy")
 
 
 # ---------------------------------------------------------------------------- readiness
 
 READY_CHECK_TIMEOUT_SECONDS = 3.0
-WORKER_PING_TIMEOUT_SECONDS = 1.0
-
-# Capabilities as implemented today (static facts, not health).
-RETRIEVAL_FEATURES = {
-    "vector_search": "implemented",
-    "keyword_search": "implemented",
-    "hybrid_search": "implemented",
-    "codebase_chat": "implemented",
-}
 
 
 async def _timed(check: Callable[[], Awaitable[Dict[str, Any]]], timeout: float) -> Dict[str, Any]:
@@ -92,62 +69,22 @@ async def _check_redis() -> Dict[str, Any]:
     return {}
 
 
-def _ping_workers() -> int:
-    """Number of Celery workers that answer a broadcast ping (blocking call)."""
-    from app.workers.celery_app import celery_app
-
-    replies = celery_app.control.ping(timeout=WORKER_PING_TIMEOUT_SECONDS) or []
-    return len(replies)
-
-
-async def _check_workers() -> Dict[str, Any]:
-    count = await asyncio.to_thread(_ping_workers)
-    return {"count": count}
-
-
 @router.get("/ready", response_model=ReadyResponse, summary="Readiness Probe")
-async def readiness_check(
-    db: AsyncSession = Depends(get_async_db),
-    details: bool = Query(False, description="Also ping Celery workers (adds about 1 second; signed-in users only)"),
-    current_user: Optional[User] = Depends(get_current_user),
-):
+async def readiness_check(db: AsyncSession = Depends(get_async_db)):
     """Readiness probe: real PostgreSQL and Redis connectivity, each with a timeout.
 
-    ``ready`` (and HTTP 200 vs 503) depends only on PostgreSQL and Redis. With
-    ``details=true`` the response also reports how many Celery workers answer a ping;
-    that is informational and does not affect readiness.
-
-    Anonymous callers get only ``ready`` and ``checks`` (enough for deploy scripts and
-    load balancers). Latencies, versions, worker counts and features are for signed-in
-    users, and anonymous callers cannot trigger the worker broadcast ping.
+    Returns 200 with ``ready: true`` when both answer, otherwise 503. Failures are logged
+    on the server by type only; the response never carries details.
     """
-    if current_user is None:
-        details = False
     database, redis_status = await asyncio.gather(
         _timed(lambda: _check_database(db), READY_CHECK_TIMEOUT_SECONDS),
         _timed(_check_redis, READY_CHECK_TIMEOUT_SECONDS),
     )
-    services: Dict[str, Any] = {"database": database, "redis": redis_status}
-    if details:
-        if redis_status["status"] == "ok":
-            workers = await _timed(_check_workers, WORKER_PING_TIMEOUT_SECONDS + 2.0)
-            if workers["status"] == "ok" and workers.get("count", 0) == 0:
-                workers = {"status": "unavailable", "reason": "no_workers", "count": 0}
-        else:
-            workers = {"status": "unavailable", "reason": "broker_unavailable"}
-        services["workers"] = workers
-
-    is_ready = database["status"] == "ok" and redis_status["status"] == "ok"
-    http_status = status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE
     checks = {"database": database["status"] == "ok", "redis": redis_status["status"] == "ok"}
-    if current_user is None:
-        return JSONResponse(status_code=http_status, content={"ready": is_ready, "checks": checks})
+    is_ready = all(checks.values())
+    if not is_ready:
+        logger.warning("Not ready: database=%s redis=%s", database.get("reason", "ok"), redis_status.get("reason", "ok"))
     return JSONResponse(
-        status_code=http_status,
-        content={
-            "ready": is_ready,
-            "checks": checks,
-            "services": services,
-            "features": {"retrieval": RETRIEVAL_FEATURES},
-        },
+        status_code=status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"ready": is_ready, "checks": checks},
     )

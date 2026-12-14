@@ -1,7 +1,6 @@
 import axios from 'axios';
 import {
   SystemHealth,
-  ReadinessCheck,
   Repository,
   AnalysisHistory,
   AnalysisReport,
@@ -94,14 +93,6 @@ export interface ConnectRepositoryInput {
 export const healthApi = {
   getHealth: async (): Promise<SystemHealth> => {
     const res = await api.get<SystemHealth>('/health');
-    return res.data;
-  },
-  /** Real dependency checks. 503 still carries per-service details, so it is not an error here. */
-  getReadiness: async (details = true): Promise<ReadinessCheck> => {
-    const res = await api.get<ReadinessCheck>('/ready', {
-      params: details ? { details: true } : {},
-      validateStatus: (s) => s === 200 || s === 503,
-    });
     return res.data;
   },
 };

@@ -7,7 +7,6 @@ const api = vi.hoisted(() => ({ repos: vi.fn(), history: vi.fn() }));
 const auth = vi.hoisted(() => ({ isAuthenticated: true }));
 
 vi.mock('../hooks/useAuth', () => ({ useAuth: () => auth }));
-vi.mock('../components/overview/SystemStatusPanel', () => ({ SystemStatusPanel: () => <section>System status</section> }));
 vi.mock('../services/api', () => ({
   apiErrorMessage: (e: unknown) => (e instanceof Error ? e.message : 'error'),
   repositoryApi: { getRepositories: api.repos },
@@ -28,18 +27,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('OverviewPage', () => {
-  it('shows system status only to signed-in users', async () => {
-    api.repos.mockResolvedValue([]);
-    api.history.mockResolvedValue({ items: [], total: 0 });
-    renderPage();
-    expect(screen.getByText('System status')).toBeTruthy();
-    cleanup();
-
+  it('asks signed-out visitors to sign in and loads no data', () => {
     auth.isAuthenticated = false;
     renderPage();
-    expect(screen.queryByText('System status')).toBeNull();
     expect(screen.getByText(/Sign in with GitHub/)).toBeTruthy();
-    expect(api.repos).toHaveBeenCalledTimes(1); // no data requests while signed out
+    expect(screen.queryByText(/System status/)).toBeNull();
+    expect(api.repos).not.toHaveBeenCalled();
   });
 
   it('shows real totals, including completed PR reports', async () => {

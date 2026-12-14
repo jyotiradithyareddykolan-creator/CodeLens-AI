@@ -1,42 +1,6 @@
+/** Public liveness answer: a verdict only, no versions or service details. */
 export interface SystemHealth {
   status: string;
-  app: string;
-  version: string;
-  timestamp: string;
-  environment: string;
-  services: {
-    [key: string]: {
-      status: string;
-      details?: string;
-    };
-  };
-}
-
-export interface ServiceStatus {
-  status: 'ok' | 'unavailable';
-  /** Present when unavailable: timeout | connection_failed | no_workers | broker_unavailable */
-  reason?: string;
-  latency_ms?: number;
-  engine?: string;
-  vector_extension?: string | null;
-  count?: number;
-}
-
-export interface ReadinessCheck {
-  ready: boolean;
-  checks: {
-    database?: boolean;
-    redis?: boolean;
-    [key: string]: boolean | undefined;
-  };
-  services?: {
-    database?: ServiceStatus;
-    redis?: ServiceStatus;
-    workers?: ServiceStatus;
-  };
-  features?: {
-    retrieval?: Record<string, 'implemented' | 'planned' | string>;
-  };
 }
 
 export interface Repository {

@@ -257,9 +257,13 @@ Then open **`https://<your-dns-name>`** in your browser. The first https request
 about 30 seconds while Caddy gets the certificate.
 
 Check readiness: `https://<your-dns-name>/ready` should return
-`{"ready":true,"checks":{"database":true,"redis":true}}`. Anonymous callers get only that
-verdict; sign in to CodeLens and open the Overview page to see latencies and the worker count
-under System status.
+`{"ready":true,"checks":{"database":true,"redis":true}}`. The public health endpoints give only
+that verdict. To check the worker, run on the server:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.staging.yml exec celery_worker \
+  celery -A app.workers.celery_app inspect ping
+```
 
 If the API stops with a configuration error, it lists exactly which settings are missing
 or insecure:
