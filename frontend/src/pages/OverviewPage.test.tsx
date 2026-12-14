@@ -4,9 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OverviewPage } from './OverviewPage';
 
 const api = vi.hoisted(() => ({ repos: vi.fn(), history: vi.fn() }));
+const auth = vi.hoisted(() => ({ isAuthenticated: true }));
 
-vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ isAuthenticated: true }) }));
-vi.mock('../components/overview/SystemStatusPanel', () => ({ SystemStatusPanel: () => null }));
+vi.mock('../hooks/useAuth', () => ({ useAuth: () => auth }));
+vi.mock('../components/overview/SystemStatusPanel', () => ({ SystemStatusPanel: () => <section>System status</section> }));
 vi.mock('../services/api', () => ({
   apiErrorMessage: (e: unknown) => (e instanceof Error ? e.message : 'error'),
   repositoryApi: { getRepositories: api.repos },
@@ -20,10 +21,27 @@ function renderPage() {
 
 const tile = (name: string) => screen.getByText(name).nextElementSibling?.textContent;
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  auth.isAuthenticated = true;
+});
 afterEach(cleanup);
 
 describe('OverviewPage', () => {
+  it('shows system status only to signed-in users', async () => {
+    api.repos.mockResolvedValue([]);
+    api.history.mockResolvedValue({ items: [], total: 0 });
+    renderPage();
+    expect(screen.getByText('System status')).toBeTruthy();
+    cleanup();
+
+    auth.isAuthenticated = false;
+    renderPage();
+    expect(screen.queryByText('System status')).toBeNull();
+    expect(screen.getByText(/Sign in with GitHub/)).toBeTruthy();
+    expect(api.repos).toHaveBeenCalledTimes(1); // no data requests while signed out
+  });
+
   it('shows real totals, including completed PR reports', async () => {
     api.repos.mockResolvedValue([{ total_files: 10, total_chunks: 40 }, { total_files: 5, total_chunks: 2 }]);
     api.history.mockResolvedValue({ items: [], total: 7 });

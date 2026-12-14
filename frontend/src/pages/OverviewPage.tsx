@@ -73,11 +73,12 @@ export const OverviewPage: React.FC = () => {
       {!isAuthenticated && (
         <p className="callout callout-info">
           <Info />
-          <span>Sign in with GitHub to see totals for your own repositories.</span>
+          <span>Sign in with GitHub to see totals for your own repositories and the status of the CodeLens services.</span>
         </p>
       )}
 
-      <SystemStatusPanel />
+      {/* Service details are for signed-in users only; the API withholds them from anonymous callers. */}
+      {isAuthenticated && <SystemStatusPanel />}
     </div>
   );
 };

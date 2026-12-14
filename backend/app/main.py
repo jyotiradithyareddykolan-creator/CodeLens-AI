@@ -70,9 +70,5 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 
 @app.get("/", tags=["Root"])
 def read_root():
-    return {
-        "app": settings.PROJECT_NAME,
-        "version": settings.VERSION,
-        "status": "online",
-        "docs": f"{settings.API_V1_STR}/docs",
-    }
+    # No version or docs link: the public root does not advertise what the server runs.
+    return {"app": settings.PROJECT_NAME, "status": "online"}

@@ -67,7 +67,7 @@
 | Search & chat | Hybrid vector + keyword retrieval, grounded answers with validated file/line citations, saved conversations, citation viewer |
 | Dependency explorer | Import/call/inheritance graph with confirmed vs. possible edges, callers/callees/dependents, change-impact analysis |
 | PR analyzer | Commit-pinned diff analysis, deterministic rules, validated AI reviewers, graph impact with test evidence, risk score, history |
-| Operations | `/health`, `/ready` (database, Redis, optional worker ping), per-user rate limits, structured errors |
+| Operations | `/health`, `/ready` (database, Redis, optional worker ping; details for signed-in users only), per-user rate limits, structured errors |
 
 ## Screenshots and demos
 
@@ -187,7 +187,8 @@ cd backend
 celery -A app.workers.celery_app worker --loglevel=info --pool=solo   # --pool=solo on Windows
 ```
 The API only queues work; indexing, PR analyses and graph rebuilds run in the worker.
-`GET /ready?details=true` reports whether a worker answers.
+`GET /ready?details=true` reports whether a worker answers (signed-in callers only;
+anonymous callers get just `ready` and `checks`).
 
 ### Database migrations
 
@@ -265,7 +266,7 @@ project (`codelens_smoke`) with its own containers, fresh volumes, host ports
 GitHub or Gemini:
 ```bash
 docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml up -d --build
-curl "http://localhost:58000/ready?details=true"
+curl "http://localhost:58000/ready"   # {"ready":true,"checks":{...}}
 docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml down -v
 ```
 Requires Docker Compose 2.24 or newer (`!override` / `!reset` tags).

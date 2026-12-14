@@ -256,8 +256,10 @@ The script:
 Then open **`https://<your-dns-name>`** in your browser. The first https request may take
 about 30 seconds while Caddy gets the certificate.
 
-Check readiness: `https://<your-dns-name>/ready?details=true` should show the database,
-Redis and one worker as `ok`.
+Check readiness: `https://<your-dns-name>/ready` should return
+`{"ready":true,"checks":{"database":true,"redis":true}}`. Anonymous callers get only that
+verdict; sign in to CodeLens and open the Overview page to see latencies and the worker count
+under System status.
 
 If the API stops with a configuration error, it lists exactly which settings are missing
 or insecure:
