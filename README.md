@@ -1,7 +1,8 @@
 # CodeLens AI — Codebase Intelligence & Pull Request Analyzer
 
 > **Tagline**: Understand Your Codebase. Catch Bugs Before They Ship.  
-> **Type**: Full-Stack AI-Powered Developer Intelligence Platform.
+> **Type**: Full-Stack AI-Powered Developer Intelligence Platform.  
+> **Live demo**: [codelens.indiasouthcentral.cloudapp.azure.com](https://codelens.indiasouthcentral.cloudapp.azure.com) · [Demo video](#demo)
 
 ---
 
@@ -69,7 +70,9 @@
 | PR analyzer | Commit-pinned diff analysis, deterministic rules, validated AI reviewers, graph impact with test evidence, risk score, history |
 | Operations | `/health`, `/ready` (database and Redis; public, so a verdict only), per-user rate limits, structured errors |
 
-## Screenshots and demos
+## Demo
+
+**Try it live:** https://codelens.indiasouthcentral.cloudapp.azure.com
 
 A 2½-minute walkthrough on a real repository: GitHub sign-in and access, codebase chat with citations, dependency impact, and a pull request review that catches an access-control bug.
 
