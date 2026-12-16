@@ -71,9 +71,13 @@
 
 ## Screenshots and demos
 
-No screenshots are checked into this repository. The behaviour above is covered by the
-automated tests and the local end-to-end scripts in `backend/scripts/` (see
-[Test commands](#test-commands)).
+A 2½-minute walkthrough on a real repository: GitHub sign-in and access, codebase chat with citations, dependency impact, and a pull request review that catches an access-control bug.
+
+
+
+https://github.com/user-attachments/assets/764cab4d-edc4-491b-9f36-635c8272810d
+
+
 
 ## Project Structure
 
