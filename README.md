@@ -108,13 +108,14 @@ ai_code_analyzer/
 |   |   |-- pr_analysis/      # diff analysis, rules, LangGraph workflow, runner, lifecycle
 |   |   |-- models/           # SQLAlchemy models; schemas/ for Pydantic contracts
 |   |   |-- workers/          # Celery app and tasks
-|   |-- alembic/versions/     # migrations 001–008
+|   |-- alembic/versions/     # migrations 001–009
 |   |-- scripts/              # local end-to-end checks (disposable *_test databases only)
 |   |-- tests/                # pytest suite (SQLite; PostgreSQL when configured)
 |
 |-- docker-compose.yml        # db, redis, backend, celery_worker, frontend
-|-- docker-compose.smoke.yml  # isolated release smoke test (see Docker startup)
-|-- docs/RELEASE_CHECKLIST.md # Phase 8 release-readiness checklist
+|-- docker-compose.staging.yml # adds Caddy (https) for the single-server staging deploy
+|-- deploy/                   # Caddyfile, server setup and deploy scripts
+|-- docs/                     # feature guides, deployment, hardening and release notes
 |-- .env.example              # configuration template (copy to .env)
 ```
 
@@ -264,18 +265,6 @@ nginx sends a Content-Security-Policy, `Permissions-Policy`, `X-Frame-Options: D
 
 See [`docs/PRODUCTION_HARDENING.md`](docs/PRODUCTION_HARDENING.md) for the staging
 validation procedure and the remaining risks.
-
-**Isolated smoke test.** `docker-compose.smoke.yml` starts the same images as a separate
-project (`codelens_smoke`) with its own containers, fresh volumes, host ports
-55432/56379/58000/55173 and a database named `codelens_compose_test`. It does not load
-`.env` or mount a key, so it checks startup, migrations, health and the worker, not
-GitHub or Gemini:
-```bash
-docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml up -d --build
-curl "http://localhost:58000/ready"   # {"ready":true,"checks":{...}}
-docker compose -p codelens_smoke -f docker-compose.yml -f docker-compose.smoke.yml down -v
-```
-Requires Docker Compose 2.24 or newer (`!override` / `!reset` tags).
 
 ### Test commands
 
